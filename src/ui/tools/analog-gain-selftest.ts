@@ -303,8 +303,17 @@ function roundTrip(views: unknown[], analogTriggers?: Record<string, unknown>): 
     panel.includes("t('capturePanel.analogGainHelp')") &&
     list.includes("t('channels.analogGainSub', {") &&
     dialog.includes('this.levelInput.max = String(half);');
+  const confirmation = app.includes('private readonly analogGainConfirmed = new Set<number>();') &&
+    app.includes('private confirmAnalogGain(') &&
+    app.includes('analogGainPrompts:') &&
+    app.includes('this.analogGainConfirmed.delete(start);') &&
+    panel.includes("t('capturePanel.analogGainConfirm')") &&
+    panel.includes('onAnalogGainConfirmed(start, preset)') &&
+    panel.includes('analogGainPrompts');
   check('a gain change is conversion only: re-snapped through the settings clamp, retuned live, never restarted',
     gainPath && triggerPath && ui, `gainPath=${gainPath}, triggerPath=${triggerPath}, ui=${ui}`);
+  check('the first analog enable asks the user to confirm the module switch range',
+    confirmation, `confirmation=${confirmation}`);
 }
 
 // End to end: a level declared in volts at a gain reaches the matcher as the code the

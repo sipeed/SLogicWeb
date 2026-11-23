@@ -238,12 +238,20 @@ export function computeSpectrum(input: SpectrumInput): Spectrum {
   if (peakBin > 0 && best > 0) {
     const hz = peakBin * binHz;
     const offset = peakBin + 1 < bins ? parabolicPeakOffset(dbfs, peakBin) : 0;
+    // The frequency offset already comes from the dB parabola; read the parabola's
+    // vertex for the amplitude too. Reporting the centre bin's magnitude alone loses
+    // up to the window's scalloping loss (about 0.9 dB for an off-bin Hann tone).
+    const centreDb = dbfs[peakBin]!;
+    const peakDb = offset === 0 || peakBin < 1 || peakBin + 1 >= bins
+      ? centreDb
+      : centreDb + (dbfs[peakBin + 1]! - dbfs[peakBin - 1]!) * offset / 4;
+    const peakVolts = Math.max(0, fullScaleVolts * 10 ** (peakDb / 20));
     peak = {
       bin: peakBin,
       hz,
       interpolatedHz: hz + offset * binHz,
-      dbfs: dbfs[peakBin]!,
-      volts: magnitude[peakBin]!,
+      dbfs: peakDb,
+      volts: peakVolts,
     };
   }
 

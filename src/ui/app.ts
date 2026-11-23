@@ -441,6 +441,8 @@ export class App {
   private readonly scopeScaleAnimations = new Map<string, { from: number; to: number; startedAt: number }>();
   /** The gain last declared per analog bank start this session (see `configureAnalogGain`). */
   private readonly analogGainMemory = new Map<number, number>();
+  /** Banks whose physical switch the user confirmed this session (provenance prompt). */
+  private readonly analogGainConfirmed = new Set<number>();
   /** Set when a gain change clamped a stored analog level to the new range's edge. */
   private analogLevelClamped: { start: number; from: number; to: number } | null = null;
   /** The rate the first analog group took away, restored with the last (analogRateMemory.ts). */
@@ -1306,6 +1308,7 @@ export class App {
     const index = this.busViews.findIndex((bus) => bus.analogGroup === start / CHANNEL_BANK_SIZE);
     if (index < 0) return;
     const bus = this.busViews[index]!;
+    this.analogGainConfirmed.add(start);
     if (analogGainOf(bus) === gain) return;
     this.analogGainMemory.set(start, gain);
     this.scopeScaleAnimations.delete(bus.id);
@@ -1333,6 +1336,13 @@ export class App {
 
   private channelAvailable(index: number): boolean {
     return index < Math.min(this.renderChannelCount(), this.store.channelCount);
+  }
+
+  /** The user confirmed the module's switch range for this bank. */
+  private confirmAnalogGain(start: number, gain: number): void {
+    this.analogGainConfirmed.add(start);
+    this.configureAnalogGain(start, gain);
+    this.renderPanels();
   }
 
   private measurementBusView(group: number, channelCount: number): BusViewState | null {
@@ -1895,7 +1905,7 @@ export class App {
     const base: FftAnalysis = {
       status: 'no-source', source, spectrum: null, samplerateHz: store.samplerate,
       voltsPerCode: 0, windowStart: 0, requestedSamples: 0, analyzedSamples: 0,
-      truncated: false, clipped: false, gapAt: null, minHz: null, maxHz: null,
+      truncated: false, clipped: false, adcClipped: false, gapAt: null, minHz: null, maxHz: null,
     };
     if (source === null) return base;
     if (this.repeatShowingFront) return { ...base, status: 'previous-wave-displayed' };
@@ -1929,6 +1939,7 @@ export class App {
       windowStart: start,
       requestedSamples: window.end - window.start,
       clipped: clipped || read.rangeClipped,
+      adcClipped: codesTouchRail(read.codes),
       minHz: config.minHz,
       maxHz: config.maxHz,
     });
@@ -2784,6 +2795,9 @@ export class App {
     const color = busColor(this.nextBus);
     const id = `bus-${this.nextBus++}`;
     this.busViews.push({ ...cfg, color, id, builder: null, builtFor: null, cache: null });
+    if (cfg.analogGroup !== undefined) {
+      this.analogGainConfirmed.add(cfg.analogGroup * CHANNEL_BANK_SIZE);
+    }
     this.syncBankChannels();
     this.afterChannelChange();
     return id;
@@ -2800,6 +2814,9 @@ export class App {
     const next = cloneBusConfig(cfg);
     if (!preserveDefaultName && next.name !== current.name) delete next.usesDefaultName;
     this.busViews[i] = { ...next, color: current.color, id, builder: null, builtFor: null, cache: null };
+    if (next.analogGroup !== undefined) {
+      this.analogGainConfirmed.add(next.analogGroup * CHANNEL_BANK_SIZE);
+    }
     this.syncBankChannels();
     this.afterChannelChange();
     return true;
@@ -2829,6 +2846,9 @@ export class App {
     if (start / CHANNEL_BANK_SIZE >= this.analogGroups()) return;
     const group = start / CHANNEL_BANK_SIZE;
     const active = this.busViews.some((b) => b.analogGroup === group);
+    // Turning a bank off and on again asks for the switch range again: the module may have
+    // been changed while the page was not reading it.
+    this.analogGainConfirmed.delete(start);
     if (active) {
       // Drop every view claiming this bank: a restored workspace or the assistant may
       // have left more than one, and the button's state is per bank, not per view.
@@ -6654,6 +6674,7 @@ export class App {
         onToggleChannel: (i, on) => this.setChannelEnabled(i, on),
         onToggleAnalog: (start) => this.toggleAnalog(start),
         onAnalogGain: (start, gain) => this.configureAnalogGain(start, gain),
+        onAnalogGainConfirmed: (start, gain) => this.confirmAnalogGain(start, gain),
         onChannelWidth: (n) => this.setChannelWidth(n),
         onUsbControl: (command) => this.usbControl(command),
         onTemperatureOpen: (open) => this.setTemperatureOpen(open),
@@ -6948,6 +6969,10 @@ export class App {
       widthOptions: this.widthTiers(),
       buses: this.busViews,
       analogLevelClamped: this.analogLevelClamped,
+      analogGainPrompts: new Set(this.busViews
+        .filter((bus) => bus.analogGroup !== undefined &&
+          !this.analogGainConfirmed.has(bus.analogGroup * CHANNEL_BANK_SIZE))
+        .map((bus) => bus.analogGroup! * CHANNEL_BANK_SIZE)),
       rateChange: this.rateChange,
       savePercent: this.savePercent,
       analogGroups: this.analogGroups(),
@@ -10025,6 +10050,14 @@ async function acquireGranted(): Promise<Device | undefined> {
 
 function cancelledByUser(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'NotFoundError';
+}
+
+/** True when any code sits on the ADC rails: the input exceeded the selected range. */
+function codesTouchRail(codes: ArrayLike<number>): boolean {
+  for (let i = 0; i < codes.length; i++) {
+    if (codes[i] === 0 || codes[i] === 255) return true;
+  }
+  return false;
 }
 
 function must<T extends HTMLElement>(id: string): T {

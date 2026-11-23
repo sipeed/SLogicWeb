@@ -49,8 +49,12 @@ export interface AnalogCodeScan {
   dutyKnownSamples: number;
   dutyHighSamples: number;
   status: AnalogScanStatus;
+  /** A sustained run at the rail, long enough to affect a period. */
   clippedLow: boolean;
   clippedHigh: boolean;
+  /** Any analyzed sample sat exactly on the rail (even a one-sample glitch). */
+  railLow: boolean;
+  railHigh: boolean;
   nearSampleLimit: boolean;
 }
 
@@ -109,6 +113,8 @@ export class AnalogCodeScanAccumulator {
   private highRun = 0;
   private clippedLow = false;
   private clippedHigh = false;
+  private railLow = false;
+  private railHigh = false;
 
   private openHigh = 0;
   private openUnknown = 0;
@@ -206,6 +212,7 @@ export class AnalogCodeScanAccumulator {
 
       let clipHit = 0;
       if (code === 0) {
+        this.railLow = true;
         this.lowRun += 1;
         this.highRun = 0;
         if (this.lowRun >= clipThreshold) {
@@ -213,6 +220,7 @@ export class AnalogCodeScanAccumulator {
           clipHit = this.lowRun === clipThreshold ? clipThreshold : 1;
         }
       } else if (code === 255) {
+        this.railHigh = true;
         this.highRun += 1;
         this.lowRun = 0;
         if (this.highRun >= clipThreshold) {
@@ -330,6 +338,8 @@ export class AnalogCodeScanAccumulator {
       status,
       clippedLow: this.clippedLow,
       clippedHigh: this.clippedHigh,
+      railLow: this.railLow,
+      railHigh: this.railHigh,
       nearSampleLimit,
     };
     return this.result;

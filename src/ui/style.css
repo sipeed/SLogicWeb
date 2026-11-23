@@ -1983,6 +1983,11 @@ html.resizing { cursor: col-resize; user-select: none; }
   height: 18px; min-height: 18px; padding: 0 4px; gap: 2px; font-size: 10px; line-height: 16px;
 }
 .analog-cell .help-tip { margin-left: 0; }
+.analog-gain-confirm {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  padding-left: 4px;
+}
+.analog-gain-confirm-text { flex: 1 1 auto; width: 100%; }
 .global-trigger-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
 .global-trigger-row {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 4px 3px 6px;
@@ -2355,6 +2360,7 @@ html[data-theme="light"] .select-trigger:hover { border-color: var(--border-high
   overflow-wrap: anywhere;
 }
 .measure-status[hidden] { display: none; }
+.measure-status.warning { color: var(--warning); }
 .measure-open {
   flex: 1 1 auto; min-width: 0;
   display: flex; align-items: baseline; gap: 6px;

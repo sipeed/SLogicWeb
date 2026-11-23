@@ -58,6 +58,8 @@ export interface FftRequest {
   windowStart: number;
   requestedSamples: number;
   clipped: boolean;
+  /** The analyzed codes touched 0 or 255: the ADC clipped, so amplitudes read low. */
+  adcClipped?: boolean;
   minHz: number | null;
   maxHz: number | null;
 }
@@ -73,6 +75,7 @@ export interface FftAnalysis {
   analyzedSamples: number;
   truncated: boolean;
   clipped: boolean;
+  adcClipped: boolean;
   gapAt: number | null;
   minHz: number | null;
   maxHz: number | null;
@@ -239,6 +242,7 @@ export function analyzeFft(input: FftRequest): FftAnalysis {
     analyzedSamples: spectrum.n,
     truncated: input.requestedSamples > FFT_MAX_SAMPLES,
     clipped: input.clipped,
+    adcClipped: input.adcClipped ?? false,
     gapAt: spectrum.gapAt === null ? null : input.windowStart + spectrum.gapAt,
     minHz: bounds === null ? null : bounds.minHz,
     maxHz: bounds === null ? null : bounds.maxHz,
@@ -321,6 +325,7 @@ export function fftSummaryLines(view: FftSectionView): string[] {
     }));
   }
   if (analysis.clipped) lines.push(t('capturePanel.fftCropped'));
+  if (analysis.adcClipped) lines.push(t('capturePanel.fftAdcClipped'));
   lines.push(t('capturePanel.fftLineReference', {
     floor: formatDbfs(spectrum.quantizationFloorDbfs),
   }));

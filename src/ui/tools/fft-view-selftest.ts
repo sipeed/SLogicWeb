@@ -290,6 +290,10 @@ function sectionOf(analysis: FftAnalysis | null, over: Partial<FftSectionView> =
     missing.length === 0 && lines.length >= 10 &&
       fftAccessibleText(sectionOf(analysis)) === lines.join(' · '),
     `missing=${JSON.stringify(missing)}, lines=${lines.length}`);
+  check('the FFT summary warns when the analyzed codes touched an ADC rail',
+    fftSummaryLines(sectionOf({ ...analysis, adcClipped: true }))
+      .some((line) => line.includes('ADC clipped')),
+    `clipped=${fftSummaryLines(sectionOf({ ...analysis, adcClipped: true })).join('|')}`);
 
   const idle = fftSummaryLines(sectionOf(null, { mode: 'time' }));
   const reasons = (['no-source', 'no-window', 'previous-wave-displayed'] as const)

@@ -670,6 +670,8 @@ function tones(n: number, seed: number): Float64Array {
     Math.abs(interpolated.peak!.interpolatedHz - interpolated.peak!.hz) <= 0.5 * interpolated.binHz + 1e-9,
     `offset ${interpolated.peak!.interpolatedHz - interpolated.peak!.hz}`,
   );
+  nearly('peak interpolation: an off-bin Hann tone keeps its amplitude', interpolated.peak!.dbfs,
+    20 * Math.log10(100 / 127.5), 0.2);
 
   const halfBin = new Float64Array(n);
   for (let i = 0; i < n; i += 1) halfBin[i] = ZERO + 100 * Math.sin((2 * Math.PI * 5.5 * i) / n);
@@ -702,9 +704,10 @@ function tones(n: number, seed: number): Float64Array {
     `interpolated error ${error} Hz, raw error ${Math.abs(result.peak!.hz - reference)} Hz`,
   );
   check(
-    'adc fixture: the peak is a measured bin, not a fabricated one',
-    result.peak!.bin > 0 && result.peak!.bin < result.n / 2 && result.peak!.volts === result.magnitude[result.peak!.bin],
-    `bin ${result.peak!.bin}`,
+    'adc fixture: the peak lies on a measured bin and interpolation only raises it',
+    result.peak!.bin > 0 && result.peak!.bin < result.n / 2 &&
+      result.peak!.volts >= result.magnitude[result.peak!.bin],
+    `bin ${result.peak!.bin}, volts ${result.peak!.volts}, bin ${result.magnitude[result.peak!.bin]}`,
   );
   check(
     'adc fixture: the interpolated frequency differs from the raw bin',

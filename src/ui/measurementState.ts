@@ -103,6 +103,9 @@ export interface MeasurementRowView {
   gaps: boolean;
   clippedLow: boolean;
   clippedHigh: boolean;
+  /** Any analyzed sample sat on the rail; shown as a warning even without a sustained run. */
+  railLow: boolean;
+  railHigh: boolean;
   nearSampleLimit: boolean;
   crossingCap: boolean;
   crossingCount: number;
@@ -363,6 +366,8 @@ function blankRow(
     gaps: false,
     clippedLow: false,
     clippedHigh: false,
+    railLow: false,
+    railHigh: false,
     nearSampleLimit: false,
     crossingCap: false,
     crossingCount: 0,
@@ -410,6 +415,8 @@ export function measurementRowViews(
       gaps: read.unknownSamples > 0,
       clippedLow: scan.clippedLow,
       clippedHigh: scan.clippedHigh,
+      railLow: scan.railLow,
+      railHigh: scan.railHigh,
       nearSampleLimit: scan.nearSampleLimit,
       crossingCap: scan.crossingCap,
       crossingCount: scan.crossingCount,

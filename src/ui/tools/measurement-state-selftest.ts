@@ -108,6 +108,8 @@ function scanFixture(over: Partial<AnalogCodeScan> = {}): AnalogCodeScan {
     status: 'ok',
     clippedLow: false,
     clippedHigh: false,
+    railLow: false,
+    railHigh: false,
     nearSampleLimit: false,
     ...over,
   };

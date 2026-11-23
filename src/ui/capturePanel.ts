@@ -91,6 +91,8 @@ export interface CapturePanelCallbacks {
    * only: the device is not told and a running capture continues.
    */
   onAnalogGain(start: number, gain: number): void;
+  /** The user picked the module's switch range in the first-enable confirmation. */
+  onAnalogGainConfirmed(start: number, gain: number): void;
   onChannelWidth(channels: number): void;
   onUsbControl(command: string): Promise<string>;
   /** The Advanced section opened or closed; the App owns the poll timer. */
@@ -188,6 +190,8 @@ export interface CapturePanelView {
    * (the stored volts no longer fit); shown once under the gain rows.
    */
   analogLevelClamped?: { start: number; from: number; to: number } | null;
+  /** Analog banks whose physical switch range the user has not confirmed this session. */
+  analogGainPrompts?: ReadonlySet<number>;
   /** Analog groups (A0–A3) the current device and width expose; 0 disables the buttons. */
   analogGroups: number;
   /** A connected board carries the ADC module, so the software test can be armed. */
@@ -536,6 +540,7 @@ export class CapturePanel {
         if (status !== null) {
           status.textContent = measurementRowNoteText(row);
           status.hidden = status.textContent === '';
+          status.className = measurementRowWarns(row) ? 'measure-status warning' : 'measure-status';
         }
         const details = item.querySelector<HTMLElement>('[data-measure-details]');
         if (this.measureOpen.has(row.id) && details !== null && !details.hidden) {
@@ -932,6 +937,24 @@ export class CapturePanel {
       bank.appendChild(analogButton(start, active, usable && !analogBusy, hint,
         () => this.cb.onToggleAnalog(start)));
       banks.appendChild(bank);
+      if (active && v.analogGainPrompts?.has(start)) {
+        const confirm = div('panel-note warning analog-gain-confirm');
+        confirm.dataset.analogGainConfirm = String(start);
+        const text = document.createElement('span');
+        text.className = 'analog-gain-confirm-text';
+        text.textContent = `${t('capturePanel.analogGainConfirm')} ` +
+          t('capturePanel.analogGainConfirmHelp');
+        confirm.appendChild(text);
+        for (const preset of ANALOG_GAIN_PRESETS) {
+          const choice = button(t('capturePanel.analogCellRange', {
+            range: formatVoltsNumber(analogHalfRangeV(preset)),
+          }), 'mini');
+          choice.type = 'button';
+          choice.addEventListener('click', () => this.cb.onAnalogGainConfirmed(start, preset));
+          confirm.appendChild(choice);
+        }
+        banks.appendChild(confirm);
+      }
       const clamped = v.analogLevelClamped;
       if (active && clamped && clamped.start === start) {
         const note = div('panel-note');
@@ -1749,6 +1772,7 @@ export class CapturePanel {
           status.className = 'measure-status';
           status.textContent = measurementRowNoteText(row);
           status.hidden = status.textContent === '';
+          status.classList.toggle('warning', measurementRowWarns(row));
           const label = measurementRowLabel(row);
           const remove = cursorRemoveButton(
             t('capturePanel.measureRemove', { parameter: label }),
@@ -2389,8 +2413,12 @@ function measurementMethodText(row: MeasurementRowView): string {
   return t(key);
 }
 
-function measurementSharedFlagText(row: MeasurementRowView): string[] {
-  const parts: string[] = [];
+function measurementRowWarns(row: MeasurementRowView): boolean {
+  return row.truncated || row.rangeClipped || row.gaps ||
+    row.clippedLow || row.clippedHigh || row.railLow || row.railHigh;
+}
+
+function measurementSharedFlagText(row: MeasurementRowView): string[] {  const parts: string[] = [];
   if (row.truncated) {
     parts.push(t('capturePanel.measurePartial', {
       analyzed: formatCount(row.analyzedSamples),
@@ -2401,6 +2429,8 @@ function measurementSharedFlagText(row: MeasurementRowView): string[] {
   if (row.gaps) parts.push(t('capturePanel.measureGaps'));
   if (row.clippedLow) parts.push(t('capturePanel.measureClippedLow'));
   if (row.clippedHigh) parts.push(t('capturePanel.measureClippedHigh'));
+  if (row.railLow) parts.push(t('capturePanel.measureRailLow'));
+  if (row.railHigh) parts.push(t('capturePanel.measureRailHigh'));
   return parts;
 }
 

@@ -252,6 +252,9 @@ Analog channels are not bus rows. Each analog signal has a row with:
   configured trigger level keeps its volts, re-snapped to the new code grid and moved to
   the range edge when outside it (not restored if the gain is changed back); a waiting or
   Loop trigger is retuned live, like a level drag, and a finished capture keeps its T.
+  Because the host cannot read the module's switch, the first enable of each bank (and
+  every re-enable) shows a confirmation row with the four range buttons; picking one
+  declares the gain and dismisses it.
 - The row's right ruler carries the graticule, `V/div` and the trigger level. Dragging
   the trigger line edits the same analog condition as the editor; it is not a second
   trigger.
@@ -539,8 +542,9 @@ Analog channels are not bus rows. Each analog signal has a row with:
   wholly unknown), an older capture on screen, or a Frequency row with no qualified
   crossing or only one. A value that exists carries its qualifications instead: a window
   clipped to captured samples, missing samples, a sustained endpoint run at code 0 or 255,
-  a period near the sample limit, or a crossing cap. No state leaves an earlier value or
-  an earlier qualification up.
+  a sample touching either ADC rail, a period near the sample limit, or a crossing cap. The
+  FFT summary carries the same rail warning, so a clipped amplitude is never reported as a
+  clean peak. No state leaves an earlier value or an earlier qualification up.
 - Cursor `1/Δt` stays the manual reciprocal it always was: automatic measurements are a
   separate readout with their own source, window and status, and never restyle it.
 - The analog row layout never changes what is measured: automatic measurements still

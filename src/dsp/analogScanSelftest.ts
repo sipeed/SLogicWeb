@@ -363,6 +363,13 @@ check(
     !artifactGot.clippedLow && !artifactGot.clippedHigh,
     `low=${artifactGot.clippedLow}, high=${artifactGot.clippedHigh}`,
   );
+  check(
+    'rail contact is reported separately from sustained clipping',
+    lowGot.railLow && !lowGot.railHigh && highGot.railHigh && !highGot.railLow &&
+      artifactGot.railHigh && !artifactGot.clippedHigh,
+    `low rail=${lowGot.railLow}/${lowGot.railHigh}, high rail=${highGot.railLow}/${highGot.railHigh}, ` +
+      `artifact rail=${artifactGot.railLow}/${artifactGot.railHigh}`,
+  );
 
   const atThreshold = filled(150, 128);
   atThreshold.fill(255, 50, 100);

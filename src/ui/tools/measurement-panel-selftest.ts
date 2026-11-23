@@ -108,6 +108,8 @@ function rowView(over: Partial<MeasurementRowView> = {}): MeasurementRowView {
     gaps: false,
     clippedLow: false,
     clippedHigh: false,
+    railLow: false,
+    railHigh: false,
     nearSampleLimit: false,
     crossingCap: false,
     crossingCount: 0,
