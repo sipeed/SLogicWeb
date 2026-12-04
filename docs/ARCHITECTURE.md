@@ -306,6 +306,14 @@ interface ProfileQuirk { id: string; note: string }
   bus offset/span are derived from it. `.lwcap` stores transitions only, so a file does
   not carry the gain. Trigger levels are stored in volts and re-snapped to the gain's code
   grid by the settings clamp; the matcher always receives a code.
+- **The 32U3's ADC module clock is a gated device output, not a capture setting.** On
+  firmware S/N 202611241007+ the 100 MHz pin is low at power-up and switched through
+  AUX 7; width code 1 identifies the gate, value bit 0 enables it and bit 1 reports
+  activity. An active analog group only samples while it runs, and the pin is an EMI
+  source while it runs, so the session turns it on exactly while an analog group is
+  active and off otherwise (including the software test, which synthesizes its codes).
+  A pre-gate firmware reports width 0, always runs, and is left alone. A capture whose
+  analog input could not be clocked is refused, never started on flat codes.
 
 ### 3.3 Device commands and framing
 

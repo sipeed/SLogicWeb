@@ -19,8 +19,8 @@ import {
 import { DiagnosticError, diagnosticOf } from '../diagnostics.js';
 import {
   MAX_SAMPLERATE_HZ, SAMPLERATES_HZ, TransportDeadError, getGrantedDevicesOnBestThread,
-  requestDeviceOnBestThread, softwareTestDevice, vrefCode, type CaptureConfig, type Device,
-  type DieTemperatureReading,
+  requestDeviceOnBestThread, softwareTestDevice, vrefCode, type AdcClockReading,
+  type CaptureConfig, type Device, type DieTemperatureReading,
 } from '../device/index.js';
 import { WorkerSlogicDevice, workerTransport } from '../device/workerTransport.js';
 import { wheelSpanFactor } from '../render/index.js';
@@ -69,7 +69,7 @@ import {
 } from './busView.js';
 import { layoutBubbles, type AnnotationSpan, type Bubble } from './annotationLayout.js';
 import { CapturePanel, cursorDistanceSideId, cursorEdgeSideId,
-  type CapturePanelView, type CursorDistanceRowView,
+  type CapturePanelAdcClockView, type CapturePanelView, type CursorDistanceRowView,
   type CursorDistanceSideView, type CursorEdgeChannelView, type CursorEdgeRowView,
   type CursorRowView, type LoopDisplayMetrics, type PersistencePanelView,
   type TriggerStatusView } from './capturePanel.js';
@@ -462,6 +462,26 @@ export class App {
   private tempLastCounter: number | null = null;
   private tempTimer: number | null = null;
   private tempPanelOpen = false;
+  /**
+   * The last ADC module clock (AUX 7) state seen. Null before the first exchange or
+   * when no device is connected. `supported: false` is a pre-gate firmware whose clock
+   * is not switchable and always runs.
+   */
+  private adcClock: AdcClockReading | null = null;
+  /** Serializes clock writes so a fast analog toggle cannot reorder them. */
+  private adcClockSync: Promise<void> = Promise.resolve();
+  /** The last clock-control failure, for a refused analog capture's message. */
+  private adcClockError: string | null = null;
+  /**
+   * The clock state a capture that is being armed needs, overriding the idle rule while
+   * `startCapture` is between "a file may still be displayed" and "the capture label".
+   */
+  private adcClockCaptureWant: boolean | null = null;
+  /**
+   * `startCapture` is awaiting the ADC clock before it mutates any capture state. A
+   * second Capture click in that window must not start a second acquisition.
+   */
+  private startPreparing = false;
   private analyzerPanel!: AnalyzerPanel;
   private decodeResultsPanel!: DecodeResultsPanel;
   /** The analyzer the results list shows; null follows the first one with a result. */
@@ -3658,6 +3678,9 @@ export class App {
     this.persistWorkspace();
     this.relayout();
     this.renderPanels();
+    // A width/rate/test-mode edit can change whether an analog group is active; keep
+    // the ADC clock in step without waiting for the next capture.
+    void this.syncAdcClock();
   }
 
   /** Commit one channel settings dialog draft. Name and colour stay editable during
@@ -4225,6 +4248,9 @@ export class App {
     this.persistWorkspace();
     this.relayout();
     this.renderPanels();
+    // Enabling the first analog group needs the ADC module's clock; disabling the last
+    // one must stop it again (EMI). The call is a no-op when the state already matches.
+    void this.syncAdcClock();
   }
 
   private reorder(from: number, to: number): void {
@@ -6982,6 +7008,7 @@ export class App {
       deviceName: this.device?.name ?? null,
       temperature: this.tempText,
       tempRateMs: this.tempRateMs,
+      adcClock: this.adcClockView(),
       developerTools: this.developerTools,
       running: this.running,
       stopping: this.stopping,
@@ -7607,6 +7634,9 @@ export class App {
     this.renderPanels();
     this.dirty = true;
     this.scheduleAutoDecode();
+    // A displayed file is not a device session. If the view still holds analog groups
+    // from the device layout, the ADC clock has nothing to sample for and must go off.
+    void this.syncAdcClock();
   }
 
   /** One Open entry point: a file from disk first, then the bundled example capture. */
@@ -7804,6 +7834,8 @@ export class App {
       this.device = null;
       device.onError = null;
       device.terminate();
+      this.adcClock = null;
+      this.adcClockError = null;
     }
     return this.deviceEpoch;
   }
@@ -7855,7 +7887,12 @@ export class App {
     this.awaitingReconnect = false;
     this.lostSerial = '';
     this.noteTransport();
+    this.adcClock = null;
+    this.adcClockError = null;
     this.adoptDeviceChannels(d);
+    // The transport already turned the clock off during open; this puts it back on if
+    // the restored workspace has an analog group, and never leaves a stale state behind.
+    void this.syncAdcClock(true);
     this.renderPanels();
     return true;
   }
@@ -7978,6 +8015,126 @@ export class App {
     await device.recalibrateDdr();
   }
 
+  /**
+   * Whether the 100 MHz ADC module clock must be running.
+   *
+   * The external ADC module samples only while its clock runs, so any active analog
+   * group needs it on; every other session keeps it off, because the pin is a measured
+   * EMI source (firmware S/N 202611241007+ gates it for exactly that reason). The
+   * software test synthesizes analog codes on the host and must not enable real
+   * hardware, and a displayed file has no device behind it.
+   */
+  private adcClockWanted(): boolean {
+    if (this.adcClockCaptureWant !== null) return this.adcClockCaptureWant;
+    if (!this.device) return false;
+    if (this.running || this.stopping) {
+      // The running capture's own width and source decide: a pending width edit belongs
+      // to the next capture and must not stop the clock this one is sampling with.
+      if (this.lastCaptureTestMode === SOFTWARE_TEST_MODE) return false;
+      return analogBankActive(this.busViews, this.lastCaptureChannels);
+    }
+    if (this.loadedCapture()) return false;
+    if (this.settings.testMode === SOFTWARE_TEST_MODE) return false;
+    return analogBankActive(this.busViews, this.settings.channels);
+  }
+
+  /**
+   * Bring the ADC module clock to `adcClockWanted()`. Serialized: a quick analog
+   * toggle can queue several calls, and each one recomputes the wanted state when it
+   * runs, so the last state wins. A pre-gate firmware answers `supported: false` and
+   * is left alone. This never rejects; the failure is kept for `startCapture`, which
+   * refuses an analog capture whose clock it could not enable.
+   */
+  private syncAdcClock(force = false): Promise<void> {
+    this.adcClockSync = this.adcClockSync.then(() => this.applyAdcClock(force));
+    return this.adcClockSync;
+  }
+
+  private async applyAdcClock(force: boolean): Promise<void> {
+    const device = this.device;
+    if (!device) {
+      if (this.adcClock !== null) {
+        this.adcClock = null;
+        this.adcClockError = null;
+        this.renderPanels();
+      }
+      return;
+    }
+    if (!device.setAdcClock) return;
+    // A pre-gate firmware has nothing to switch; it was detected once for this device.
+    if (this.adcClock?.supported === false) return;
+    const want = this.adcClockWanted();
+    if (!force && this.adcClock?.supported === true && this.adcClock.enabled === want) return;
+    let next: AdcClockReading;
+    try {
+      next = await device.setAdcClock(want);
+    } catch (e) {
+      // A board that was swapped or lost meanwhile has its own state; this one's is gone.
+      if (this.device !== device) return;
+      this.adcClockError = e instanceof Error ? e.message : String(e);
+      console.warn('[slogic] switching the ADC clock failed:', e);
+      // The previous state is no longer known after a failed write; say so instead of
+      // leaving a stale "on" or "off" on screen.
+      this.adcClock = null;
+      this.publishAdcClock();
+      return;
+    }
+    if (this.device !== device) return;
+    const changed = this.adcClock === null ||
+      this.adcClock.supported !== next.supported ||
+      this.adcClock.enabled !== next.enabled ||
+      this.adcClock.alive !== next.alive;
+    this.adcClock = next;
+    this.adcClockError = null;
+    if (changed) this.publishAdcClock();
+    // The alive bit clears while the USB3 link idles and can take a moment to set after
+    // enabling; one delayed read lets the panel show the real activity during a capture.
+    if (want && next.supported && !next.alive) {
+      window.setTimeout(() => void this.refreshAdcClockAlive(), 250);
+    }
+  }
+
+  private async refreshAdcClockAlive(): Promise<void> {
+    const device = this.device;
+    if (!device?.readAdcClock || !this.adcClockWanted()) return;
+    try {
+      const next = await device.readAdcClock();
+      if (this.device !== device) return;
+      const changed = this.adcClock === null ||
+        this.adcClock.supported !== next.supported ||
+        this.adcClock.enabled !== next.enabled ||
+        this.adcClock.alive !== next.alive;
+      this.adcClock = next;
+      if (changed) this.publishAdcClock();
+    } catch {
+      // A readback racing a disconnect is not interesting; the next sync reports state.
+    }
+  }
+
+  /**
+   * Rewrite the mounted clock readback in place. The panel renders the Capture and Measure
+   * pages together, so the row exists (possibly hidden) whichever page is shown; a clock
+   * write that lands after a render must not leave it describing the previous state.
+   */
+  private publishAdcClock(): void {
+    const view = this.adcClockView();
+    if (view !== null) this.capturePanel?.updateAdcClock(view);
+  }
+
+  /** The Advanced row's view of the clock, or null when no analog-capable device is up. */
+  private adcClockView(): CapturePanelAdcClockView | null {
+    if (!this.device || !this.deviceHasAnalogModule()) return null;
+    const state = this.adcClock;
+    return {
+      supported: state?.supported ?? true,
+      enabled: state?.enabled ?? false,
+      alive: state?.alive ?? false,
+      known: state !== null,
+      required: this.adcClockWanted(),
+      error: this.adcClockError !== null,
+    };
+  }
+
   /** The Advanced section owns the temperature poll's visibility, not its timer. */
   private setTemperatureOpen(open: boolean): void {
     this.tempPanelOpen = open;
@@ -8070,6 +8227,8 @@ export class App {
   private async startCapture(origin: CaptureStartOrigin = 'manual'): Promise<void> {
     this.stopQuickScroll();
     if (this.resetting || this.running || this.stopping || this.repeatTimer.pending) return;
+    // A start that is still switching the ADC clock owns this click.
+    if (this.startPreparing) return;
     this.settledHeldCapture = false;
     this.pendingCaptureStore = null;
     if (!this.device) {
@@ -8105,6 +8264,34 @@ export class App {
       const code = vrefCode(cfg.thresholdVolts);
       if (code === 0 || code === 1023) {
         throw new DiagnosticError('device.thresholdClips', { volts: cfg.thresholdVolts, code });
+      }
+      // The external ADC module only samples while its 100 MHz clock runs. Do this before
+      // any capture state is mutated so a refusal is a plain start failure, not a
+      // transport loss, and so the first samples are never recorded unclocked.
+      const captureNeedsAdcClock = !softwareTest &&
+        analogBankActive(this.busViews, cfg.channels);
+      this.adcClockCaptureWant = captureNeedsAdcClock;
+      this.startPreparing = true;
+      try {
+        await this.syncAdcClock();
+      } finally {
+        this.adcClockCaptureWant = null;
+        this.startPreparing = false;
+      }
+      // The device went away (or a reset began) while the clock was being switched; the
+      // loss path has already reported it, and nothing of this capture was armed yet.
+      if (this.device !== device || this.resetting) return;
+      if (captureNeedsAdcClock) {
+        if (this.adcClockError !== null) {
+          throw new DiagnosticError('device.adcClockUnavailable', {
+            detail: this.adcClockError,
+          });
+        }
+        if (this.adcClock?.supported === true && !this.adcClock.enabled) {
+          throw new DiagnosticError('device.adcClockUnavailable', {
+            detail: 'the enable bit did not stick',
+          });
+        }
       }
       const mode = this.settings.mode;
       const isLoop = mode === 'loop';
@@ -9272,6 +9459,9 @@ export class App {
     this.syncUnloadGuard();
     this.recordMeasurementWave(reason);
     this.submitPersistenceWave(reason);
+    // The ended capture no longer pins the ADC clock: a width or analog edit made while
+    // it ran may have turned the requirement off, and an idle board must not radiate.
+    void this.syncAdcClock();
     const waiters = this.captureWaiters;
     this.captureWaiters = [];
     for (const w of waiters) w();

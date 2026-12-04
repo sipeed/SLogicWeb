@@ -159,6 +159,18 @@ async function handle(message: QueuedCommand): Promise<void> {
       return;
     }
 
+    case 'adc-clock-read': {
+      if (!device) throw new Error('adc-clock-read before open');
+      post({ kind: 'adc-clock', reading: await device.readAdcClock() });
+      return;
+    }
+
+    case 'adc-clock-set': {
+      if (!device) throw new Error('adc-clock-set before open');
+      post({ kind: 'adc-clock', reading: await device.setAdcClock(message.enabled) });
+      return;
+    }
+
     case 'console': {
       if (!device) throw new Error('console before open');
       post({ kind: 'console', result: await device.usbControl(message.command) });

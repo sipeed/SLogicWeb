@@ -22,7 +22,8 @@
 
 import { TransportDeadError } from './types.js';
 import type {
-  CaptureConfig, CaptureStartOptions, Device, DieTemperatureReading, DropoutSink, SampleSink,
+  AdcClockReading, CaptureConfig, CaptureStartOptions, Device, DieTemperatureReading, DropoutSink,
+  SampleSink,
 } from './types.js';
 import { DiagnosticError } from '../diagnostics.js';
 import type { DiagnosticCode } from '../diagnostics.js';
@@ -46,11 +47,13 @@ import {
   USB_VID_SIPEED,
   configureChannels,
   configureSamplerate,
+  configureAdcClock,
   configureTestMode,
   configureThreshold,
   clearFifoOverflow,
   describeDeviceFlags,
   describeDieTemperature,
+  readAdcClock,
   readDeviceFlags,
   readDieTemperature,
   readDieTemperatureOnce,
@@ -86,6 +89,11 @@ export const HEAD_DROP_BYTES_32U3 = 0;
 
 export function headDropBytesForProductId(productId: number): number {
   return productId === PID_SLOGIC32_U3 ? HEAD_DROP_BYTES_32U3 : HEAD_DROP_BYTES_16U3;
+}
+
+/** The answer a model without an analog module (or a pre-gate firmware) gives. */
+function unsupportedAdcClock(): AdcClockReading {
+  return { supported: false, enabled: false, alive: false, raw: 0 };
 }
 
 /**
@@ -542,6 +550,21 @@ export class Slogic16U3 implements Device {
   private readonly profile: DeviceProfile;
   /** A profile executes analog conditions only with converters and trigger kinds. */
   private readonly analogTriggersSupported: boolean;
+  /**
+   * Whether this firmware implements the gated ADC clock (AUX 7). Null until asked;
+   * false means a pre-gate image whose 100 MHz pin always runs and cannot be switched.
+   */
+  private adcClockSupported: boolean | null = null;
+  /** The enable bit this transport last wrote (or read). */
+  private adcClockEnabled = false;
+  /**
+   * An AUX transaction is a selector write followed by payload reads/writes on one
+   * shared register pair, so two of them must never interleave. The worker serializes
+   * whole commands, but this class also runs in the page as the fallback transport,
+   * where a clock switch (AUX 7) could otherwise land inside a capture's own
+   * configuration (AUX 1/2/3/5).
+   */
+  private auxTurn: Promise<unknown> = Promise.resolve();
 
   /**
    * Fatal errors from the background read loop land here. They are also
@@ -694,6 +717,13 @@ export class Slogic16U3 implements Device {
 
   private trace(e: TraceEntry): void {
     this.onTrace?.(e);
+  }
+
+  /** Run one AUX sequence after every earlier one has settled (see `auxTurn`). */
+  private withAux<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.auxTurn.then(work, work);
+    this.auxTurn = turn.catch(() => undefined);
+    return turn;
   }
 
   /**
@@ -904,6 +934,41 @@ export class Slogic16U3 implements Device {
     }
   }
 
+  /**
+   * Put the ADC module clock in a known off state.
+   *
+   * Firmware S/N 202611241007+ powers up with the 100 MHz pin static low and clears
+   * the enable on a USB3 warm/hot reset, but a USB2 bus reset keeps it - so a session
+   * that never asked for analog could inherit an enabled clock and radiate it. Writing
+   * off here is the one state every open can guarantee. A pre-gate firmware has no
+   * switch; it reports `supported: false` and is left alone (its clock always runs).
+   *
+   * Failure is not fatal to open(): a board that cannot switch the clock is exactly
+   * the old firmware above, and a transport error here would also surface on the
+   * other open-time reads. It is reported and retried by the next explicit request.
+   */
+  private async resetAdcClock(bus: RegisterBus, where: string): Promise<void> {
+    if (this.profile.analog.groups.length === 0) return;
+    if (this.adcClockSupported === false) return;
+    try {
+      const state = await this.withAux(
+        () => configureAdcClock(bus, false, (e) => this.trace(e)));
+      this.adcClockSupported = state.supported;
+      this.adcClockEnabled = state.enabled;
+      if (!state.supported) {
+        this.trace({
+          dir: 'info',
+          note: `${where}: firmware has no ADC clock gate; the 100 MHz pin always runs`,
+        });
+      }
+    } catch (e) {
+      this.trace({
+        dir: 'info',
+        note: `${where}: ADC clock could not be switched off (${String(e)})`,
+      });
+    }
+  }
+
   /** Open, claim interface 0 and put the device in a known state. */
   async open(): Promise<void> {
     if (!this.usb.opened) {
@@ -949,6 +1014,10 @@ export class Slogic16U3 implements Device {
     // truncate every later capture, including a software-trigger capture that has to
     // be free to wait as long as it likes.
     await this.clearSampleLimit(bus);
+    // A previous host session (or a USB2 bus reset, which keeps the user layer) may have
+    // left the 100 MHz ADC module clock running. Off is the only state every session can
+    // promise before it knows whether it needs an analog input.
+    await this.resetAdcClock(bus, 'open');
     this.trace({ dir: 'info', note: 'device stopped, interface 0 claimed' });
   }
 
@@ -961,6 +1030,18 @@ export class Slogic16U3 implements Device {
         // is reported, never dropped.
         console.error('[slogic] stop() during close failed:', e);
         this.onError?.(e);
+      }
+    }
+    if (this.adcClockEnabled && this.bus) {
+      // A closed session must not leave the 100 MHz ADC pin radiating. Best effort: a
+      // board already on its way out cannot be asked, and the next open forces off too.
+      try {
+        const bus = this.bus;
+        const state = await this.withAux(
+          () => configureAdcClock(bus, false, (e) => this.trace(e)));
+        this.adcClockEnabled = state.enabled;
+      } catch (e) {
+        console.warn('[slogic] disabling the ADC clock during close failed:', e);
       }
     }
     if (this.usb.opened) {
@@ -1143,12 +1224,14 @@ export class Slogic16U3 implements Device {
     // The driver only touches the pattern register when the frontend asks for a
     // pattern, which means a device left in "Emulation" by a previous session
     // stays there. Program it explicitly so a capture is never silently fake.
-    await configureTestMode(
-      bus, cfg.testMode ?? opts.testMode ?? TEST_MODE_NORMAL, (e) => this.trace(e),
-    );
-    await configureChannels(bus, cfg.channels, (e) => this.trace(e));
-    await configureSamplerate(bus, cfg.samplerate, (e) => this.trace(e));
-    await configureThreshold(bus, cfg.thresholdVolts, (e) => this.trace(e));
+    await this.withAux(async () => {
+      await configureTestMode(
+        bus, cfg.testMode ?? opts.testMode ?? TEST_MODE_NORMAL, (e) => this.trace(e),
+      );
+      await configureChannels(bus, cfg.channels, (e) => this.trace(e));
+      await configureSamplerate(bus, cfg.samplerate, (e) => this.trace(e));
+      await configureThreshold(bus, cfg.thresholdVolts, (e) => this.trace(e));
+    });
 
     // open() runs once per connected device; every capture after the first reaches
     // RUN through this path. An overflow latched by capture #1 keeps RDY de-asserted
@@ -2065,6 +2148,33 @@ export class Slogic16U3 implements Device {
   async recalibrateDdr(): Promise<void> {
     if (!this.bus || !this.usb.opened) throw new DiagnosticError('device.notOpen');
     await recalibrateDdr(this.bus, (entry) => this.trace(entry));
+  }
+
+  /**
+   * The gated 100 MHz ADC module clock. `supported: false` is a pre-gate firmware, not
+   * an error: its clock always runs and there is nothing to switch.
+   */
+  async readAdcClock(): Promise<AdcClockReading> {
+    if (this.profile.analog.groups.length === 0) return unsupportedAdcClock();
+    if (!this.bus || !this.usb.opened) throw new DiagnosticError('device.notOpen');
+    const bus = this.bus;
+    const state = await this.withAux(() => readAdcClock(bus, (entry) => this.trace(entry)));
+    this.adcClockSupported = state.supported;
+    this.adcClockEnabled = state.enabled;
+    return state;
+  }
+
+  /** Turn the ADC module clock on (analog sampling) or off (everything else, for EMI). */
+  async setAdcClock(enabled: boolean): Promise<AdcClockReading> {
+    if (this.profile.analog.groups.length === 0) return unsupportedAdcClock();
+    if (this.adcClockSupported === false) return unsupportedAdcClock();
+    if (!this.bus || !this.usb.opened) throw new DiagnosticError('device.notOpen');
+    const bus = this.bus;
+    const state = await this.withAux(
+      () => configureAdcClock(bus, enabled, (entry) => this.trace(entry)));
+    this.adcClockSupported = state.supported;
+    if (state.supported) this.adcClockEnabled = state.enabled;
+    return state;
   }
 
   async usbControl(command: string): Promise<string> {

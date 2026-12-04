@@ -310,6 +310,7 @@ export const en = {
   'diagnostic.device.workerTerminated': 'the USB worker transport was terminated',
   'diagnostic.device.workerNoStats': 'the USB worker answered with no statistics',
   'diagnostic.device.workerNoTemperature': 'the USB worker answered with no temperature',
+  'diagnostic.device.workerNoAdcClock': 'the USB worker answered with no ADC clock state',
   'diagnostic.device.workerNoConsole': 'the USB worker answered with no console result',
   'diagnostic.device.workerUnclaimed':
     'the USB worker answered "{kind}" with nobody waiting',
@@ -390,6 +391,10 @@ export const en = {
   'diagnostic.device.auxReadyTimeout':
     'aux selector {selector}: ready bit never set after {reads} reads',
   'diagnostic.device.auxEcho': 'aux selector {selector}: device echoed {echoed}',
+  'diagnostic.device.adcClockRejected':
+    'the ADC clock enable did not stick: wrote {enabled}, read back {readBack}',
+  'diagnostic.device.adcClockUnavailable':
+    'the analog input needs the 100 MHz ADC module clock, but it could not be enabled ({detail})',
   'diagnostic.device.auxZeroLength':
     'aux selector {selector}: device reported a zero-length payload',
   'diagnostic.device.auxValueTooWide':
@@ -781,6 +786,19 @@ export const en = {
   'capturePanel.tempUnsupported': 'unsupported (firmware 202610300413+)',
   'capturePanel.tempUnavailable': 'unavailable',
   'capturePanel.tempCounterStalled': '(counter stalled)',
+  'capturePanel.adcClock': 'ADC clock',
+  'capturePanel.adcClockHelp':
+    'The SLogic32U3 gates its 100 MHz ADC module clock on firmware S/N 202611241007 and later. slogicweb turns it on while an analog input is enabled and off otherwise, so an idle board does not radiate it.',
+  'capturePanel.adcClockUnknown': '—',
+  'capturePanel.adcClockAlwaysOn': 'always on (firmware has no gate)',
+  'capturePanel.adcClockOnAlive': 'on · active',
+  'capturePanel.adcClockOnIdle': 'on · no activity',
+  'capturePanel.adcClockOff': 'off',
+  'capturePanel.adcClockRequiredOff':
+    'The analog input needs the ADC clock, but it is off. An analog capture will refuse to start.',
+  'capturePanel.adcClockError': 'The ADC clock switch failed; see the console.',
+  'capturePanel.analogClockNote':
+    'The ADC module\'s 100 MHz clock is switched on automatically while an analog input is enabled, and off otherwise (EMI).',
   'capturePanel.testMode': 'Device test mode (next capture)',
   'capturePanel.testModeHelp':
     'Replaces the captured input with generated data so the app can be exercised. Test pattern and USB max-speed run on the board; software test generates on the host and still needs the 32-channel board. The choice applies to the next capture and is not a measurement.',

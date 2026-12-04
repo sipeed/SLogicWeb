@@ -85,10 +85,46 @@ signed Q2 degC (0.25 degC/LSB). Read twice and check the counter advanced;
 `R32_FLAG[2:0]`; `0x0018`-`0x004c` read 0.
 
 There is no temperature-compensation or calibration trigger register: the AUX
-commands are still `1` channels, `2` samplerate, `3` vref and `5` test mode.
+commands are still `1` channels, `2` samplerate, `3` vref and `5` test mode on the
+16U3, and the 32U3 firmware below adds `7` for its ADC module clock.
 The only resets are `R32_CTRL[1]` (module RST, never written by a capture),
 `R32_FLAG[1]` (FIFO overflow, write-1-to-clear) and the debug-only DDR3 reset
 at write `0x001c[1]`.
+
+### ADC module clock (SLogic32U3 firmware S/N 202611241007+)
+
+The 100 MHz clock output for the external ADC module (`adc_clk_o`, FPGA pin E14) is
+**static low at power-up** on this firmware and controlled at runtime through AUX
+function `7`:
+
+1. Write selector `7` to `R32_AUX` and read the echo. Retry the selection up to 5
+   times, 20 ms apart, as the vendor helper does. A gating firmware echoes index `7`
+   with **width code 1** and `valid = 1` (`0x00010207`).
+2. Read/write the one-byte value at `R32_AUX+4`:
+
+| bit | name | direction | meaning |
+| --- | --- | --- | --- |
+| 0 | `adc_clk_en` | R/W | 1 = output 100 MHz; 0 = stop (pin static low). Reset default 0 |
+| 1 | `adc_clk_alive` | RO | 1 = a gated clock edge was seen in the last ~6.7 ms |
+| 31:2 | reserved | — | write ignored, read 0 |
+
+Typical values: `0x00000000` off; `0x00000003` on and alive; `0x00000001` on but
+PLL_2 is powered down while the USB3 link idles (the clock can be enabled on an
+idle unit and still read `alive = 0`; during a capture the link is active).
+
+Semantics that matter to a host:
+
+- **Feature detection is the width code.** Width `1` = the gate exists. Width `0`
+  (or a selector that never acknowledges) = pre-gate firmware: the clock is not
+  switchable and always runs. Do not write AUX 7 on that image.
+- `REG_CTRL[1]` (soft reset) forces the AUX selector to 0 and ignores AUX writes.
+  A normal session already clears it; a power-on board needs `CTRL = 0` first.
+- The enable is **not** cleared by `REG_CTRL[1]`. It is cleared by power-up and by a
+  USB3 warm/hot reset or re-enumeration; a USB2 bus reset keeps it. A host that
+  never uses the ADC must write 0 explicitly (EMI), and a host that opens a session
+  should start by writing 0 to guarantee a known state.
+- An analog capture needs the clock on; every non-analog session must leave it off,
+  because the pin radiates while it runs.
 
 Measured 2026-11-13 on S/N 202610300413: pulsing `0x001c[1]` while a capture is
 running stops the sample stream (the capture still reports running, and the
@@ -110,9 +146,10 @@ Every configuration item follows the same handshake (`api.c:1242`, `slogic16U3_r
    said to; it was wrong, and the device builder caught it against real hardware. The
    clamp in `aux_payload_len` is a clamp only - the rounding *up* to a multiple of 4
    happens later, inside the control transfer helpers. This unit reports lengths of 2, 8,
-   2 and 1 for selectors `0x01`, `0x02`, `0x03` and `0x05`. Rounding down turns three of
-   those four into zero-length no-ops: every setting silently fails and the device keeps
-   capturing at whatever it was configured with before.
+   2 and 1 for selectors `0x01`, `0x02`, `0x03` and `0x05`; the 32U3's gated clock
+   (`0x07`) reports 1. Rounding down turns three of those four into zero-length no-ops:
+   every setting silently fails and the device keeps capturing at whatever it was
+   configured with before.
 
 4. The status word format, which the driver does not document:
    `u16[0] = (len << 9) | selector`, and the ready bit is bit 0 of byte 2. The selector

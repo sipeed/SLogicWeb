@@ -22,6 +22,7 @@
 
 import {
   RegisterBus,
+  configureAdcClock,
   configureChannels,
   configureSamplerate,
   configureTestMode,
@@ -33,6 +34,7 @@ import {
   MAX_SAMPLERATE_HZ_SLOGIC32_U3,
   PID_SLOGIC16_U3,
   PID_SLOGIC32_U3,
+  readAdcClock,
   SAMPLERATES_HZ,
   sampleLengthForSamples,
   samplesForSampleLength,
@@ -55,7 +57,7 @@ import {
   createSampleStore, InterleavedSampleStore, PlanarSampleStore, appendLostSamples,
 } from '../data/index.js';
 import {
-  ClockStreamDevice, FakeSlogic, recorded, recorded32, view, type AuxModel,
+  ClockStreamDevice, FakeSlogic, adcClockModel, recorded, recorded32, view, type AuxModel,
 } from './fakeUsb.js';
 import {
   deviceLabel,
@@ -513,6 +515,121 @@ async function main(): Promise<void> {
     // write nothing at all and the mode would silently not change.
     check('test mode 2 written despite a length-1 payload', dev.log.includes('W 10 02000000'),
       dev.log.join(' | '));
+  }
+  {
+    // AUX 7: the 100 MHz ADC clock gate (firmware S/N 202611241007+). Value bit 0 is
+    // the enable and bit 1 the read-only activity flag; width code 1 is what tells a
+    // gating firmware from the pre-gate image.
+    const { bus: b, dev } = bus(recorded32());
+    const initial = await readAdcClock(b);
+    check('AUX 7 reads the ADC clock gate as supported and off',
+      initial.supported && !initial.enabled && !initial.alive,
+      JSON.stringify(initial));
+    const on = await configureAdcClock(b, true);
+    check('enabling the ADC clock writes bit 0 and reads back enabled + alive',
+      on.supported && on.enabled && on.alive && dev.log.includes('W 10 01000000'),
+      `${JSON.stringify(on)} :: ${dev.log.join(' | ')}`);
+    const off = await configureAdcClock(b, false);
+    check('disabling the ADC clock clears bit 0 and the alive flag',
+      off.supported && !off.enabled && !off.alive,
+      JSON.stringify(off));
+  }
+  {
+    // A pre-gate firmware echoes AUX 7 but advertises width 0. That is not an error:
+    // its 100 MHz pin is not gated and always runs, so there is nothing to switch.
+    const model = recorded32();
+    model[0x07] = { status: 0x00000007, payload: [0] };
+    const { bus: b, dev } = bus(model);
+    const read = await readAdcClock(b);
+    const write = await configureAdcClock(b, true);
+    check('AUX 7 width 0 is a pre-gate firmware reported as unsupported, not a failure',
+      !read.supported && !write.supported && !dev.log.some((l) => l.startsWith('W 10')),
+      `${JSON.stringify(read)} / ${JSON.stringify(write)} :: ${dev.log.join(' | ')}`);
+  }
+  {
+    // The selector itself never becomes ready (the reference helper retries five
+    // times, 20 ms apart) - still a firmware without the gate, not a wedged board.
+    const model = recorded32();
+    model[0x07] = { status: 0x00010207, payload: [0], ready: false };
+    const state = await configureAdcClock(bus(model).bus, true);
+    check('an unacknowledged AUX 7 selector is reported as a pre-gate firmware',
+      state.supported === false, JSON.stringify(state));
+  }
+  {
+    // The write resolves ok but the register keeps the old value. The read-back is the
+    // only proof; an analog capture must not start on a clock that did not enable.
+    const model = recorded32();
+    model[0x07] = { ...adcClockModel(), dropPayloadWrites: 1 };
+    const refused = await diagnosticFromThrow(
+      () => configureAdcClock(bus(model).bus, true),
+    );
+    check('an ADC clock enable that does not stick is refused by its read-back',
+      refused?.code === 'device.adcClockRejected' && refused.vars?.enabled === 1,
+      JSON.stringify(refused));
+  }
+  {
+    // The transport-level surface: open() forces the clock off (a USB2 bus reset keeps
+    // an earlier enable), and the two public methods switch it.
+    const fake = new FakeStreamDevice(recorded32(), [], 0x3032);
+    fake.productName = 'SLogic32 U3';
+    const dev = new Slogic16U3(fake as unknown as USBDevice);
+    await dev.open();
+    const openWrites = fake.log.filter((l) => l === 'W 10 00000000').length;
+    check('open() writes the ADC clock off', openWrites === 1,
+      `${openWrites} :: ${fake.log.slice(0, 16).join(' | ')}`);
+    const on = await dev.setAdcClock(true);
+    const read = await dev.readAdcClock();
+    check('the device switches and reports the ADC clock',
+      on.supported && on.enabled && read.enabled && read.alive,
+      `${JSON.stringify(on)} / ${JSON.stringify(read)}`);
+    await dev.setAdcClock(false);
+    check('disabling through the transport is verified',
+      fake.log.filter((l) => l === 'W 10 00000000').length === 2,
+      fake.log.join(' | '));
+    const fake16 = new FakeStreamDevice(recorded(), [], 0x3031);
+    const dev16 = new Slogic16U3(fake16 as unknown as USBDevice);
+    const absent = await dev16.readAdcClock();
+    check('a model without an analog module never touches AUX 7',
+      !absent.supported && fake16.log.length === 0, fake16.log.join(' | '));
+  }
+  {
+    // In the page transport nothing but the class serializes control traffic. A clock
+    // switch issued the moment start() selects its first configuration register must
+    // wait for the whole capture configuration, or its selector would land between
+    // another selector and that selector's payload.
+    const fake = new FakeStreamDevice(recorded32(), [{ kind: 'data', bytes: [0, 0, 0, 0] }], 0x3032);
+    fake.productName = 'SLogic32 U3';
+    const dev = new Slogic16U3(fake as unknown as USBDevice);
+    await dev.open();
+    const mark = fake.log.length;
+    const write = fake.controlTransferOut.bind(fake);
+    let clock: Promise<unknown> | null = null;
+    fake.controlTransferOut = async (setup, data) => {
+      const result = await write(setup, data);
+      if (clock === null && setup.value === 0x000c && fake.log.at(-1) === 'W c 05000000') {
+        clock = dev.setAdcClock(true);
+      }
+      return result;
+    };
+    let startError = '';
+    try {
+      await dev.start({ channels: 32, samplerate: 100e6, thresholdVolts: 1.6 }, () => {});
+    } catch (e) {
+      // Interleaved, the capture's selector reads back the clock's: device.auxEcho.
+      startError = JSON.stringify(diagnosticOf(e) ?? String(e));
+    }
+    const state = await (clock ?? Promise.resolve(null)) as { enabled: boolean } | null;
+    await new Promise((r) => setTimeout(r, 20));
+    await dev.stop().catch(() => {});
+    const log = fake.log.slice(mark);
+    const configStart = log.indexOf('W c 05000000');
+    const thresholdAt = log.indexOf('W c 03000000', configStart);
+    const configEnd = log.findIndex((line, i) => i > thresholdAt && line.startsWith('R 8'));
+    const clockAt = log.indexOf('W c 07000000');
+    check('a clock switch issued inside start()\'s AUX configuration waits for all of it',
+      startError === '' && state?.enabled === true && configStart >= 0 &&
+        thresholdAt > configStart && configEnd > thresholdAt && clockAt > configEnd,
+      `start=${startError || 'ok'}, config=${configStart}..${configEnd}, clock=${clockAt}`);
   }
   {
     // The device advertises 2 bytes for the channel mask, so only the low 16

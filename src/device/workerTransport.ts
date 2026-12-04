@@ -16,7 +16,7 @@ import { Slogic16U3 } from './slogic16u3.js';
 import type { Stats, StartOptions } from './slogic16u3.js';
 import { TransportDeadError } from './types.js';
 import type {
-  CaptureConfig, CaptureStartOptions, Device, DropoutSink, SampleSink,
+  AdcClockReading, CaptureConfig, CaptureStartOptions, Device, DropoutSink, SampleSink,
 } from './types.js';
 import type {
   DeviceFilter, FromWorker, ToWorker, WorkerStartOptions,
@@ -255,6 +255,30 @@ export class WorkerSlogicDevice implements Device {
     }
   }
 
+  /** Read the gated ADC module clock (AUX 7) through the worker. */
+  async readAdcClock(): Promise<AdcClockReading> {
+    const message = await this.request(
+      { kind: 'adc-clock-read' }, 'adc-clock', this.timeouts.requestTimeoutMs,
+    );
+    if (message.kind === 'failed') throw failedReply(message);
+    if (message.kind !== 'adc-clock') {
+      throw new DiagnosticError('device.workerNoAdcClock');
+    }
+    return message.reading;
+  }
+
+  /** Switch the ADC module clock on/off through the worker. */
+  async setAdcClock(enabled: boolean): Promise<AdcClockReading> {
+    const message = await this.request(
+      { kind: 'adc-clock-set', enabled }, 'adc-clock', this.timeouts.requestTimeoutMs,
+    );
+    if (message.kind === 'failed') throw failedReply(message);
+    if (message.kind !== 'adc-clock') {
+      throw new DiagnosticError('device.workerNoAdcClock');
+    }
+    return message.reading;
+  }
+
   async usbControl(command: string): Promise<string> {
     // `bench` is the one command that measures rather than configures, and it runs the
     // read loop over there. The reply's thread numbers are therefore the worker's, and the
@@ -359,7 +383,8 @@ export class WorkerSlogicDevice implements Device {
         // A failure answers whatever the page is waiting for; with nothing outstanding it
         // is a transport-level error and belongs on the same path as `error`.
         for (const kind of [
-          'opened', 'started', 'stopped', 'stats', 'console', 'temperature', 'ddr-calibrated',
+          'opened', 'started', 'stopped', 'stats', 'console', 'temperature', 'adc-clock',
+          'ddr-calibrated',
         ]) {
           if (this.settle(kind, message)) return;
         }
@@ -372,6 +397,7 @@ export class WorkerSlogicDevice implements Device {
       case 'stats':
       case 'console':
       case 'temperature':
+      case 'adc-clock':
       case 'ddr-calibrated':
         if (!this.settle(message.kind, message)) {
           this.onError?.(new DiagnosticError('device.workerUnclaimed', { kind: message.kind }));

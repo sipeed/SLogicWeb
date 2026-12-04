@@ -66,6 +66,22 @@ export const AUX_SAMPLERATE = 0x02;
 export const AUX_VREF = 0x03;
 export const AUX_SAMPLE_LEN = 0x04;
 export const AUX_TEST_MODE = 0x05;
+/**
+ * AUX 7: the 100 MHz ADC module clock gate (firmware S/N 202611241007 and later).
+ *
+ * The pin is static low at power-up on that firmware, so an analog capture needs the
+ * host to turn it on; left on it radiates, so every non-analog session must turn it
+ * off again. Value bit 0 is the enable (read/write), bit 1 is read-only "alive" (a
+ * gated edge was seen in the last ~6.7 ms). The selector reports width code 1 on a
+ * firmware that implements it; width 0 is an older image whose clock is not gated and
+ * always runs.
+ */
+export const AUX_ADC_CLK = 0x07;
+export const ADC_CLK_ENABLE = 0x01;
+export const ADC_CLK_ALIVE = 0x02;
+/** The reference helper retries the selector 5 times, 20 ms apart. */
+const ADC_CLK_SELECT_ATTEMPTS = 5;
+const ADC_CLK_SELECT_RETRY_MS = 20;
 
 export const TEST_MODE_NORMAL = 0;
 export const TEST_MODE_USB_MAX_SPEED = 1;
@@ -1200,4 +1216,126 @@ export async function configureTestMode(
     });
   }
   trace({ dir: 'info', note: `test mode ${mode} verified` });
+}
+
+/**
+ * One read of the gated ADC clock (AUX 7).
+ *
+ * `supported: false` means the firmware predates the gate: AUX 7 has no width-1
+ * payload, and the 100 MHz pin runs unconditionally. That is not an error and must not
+ * turn into a refused analog capture - there is simply nothing to switch. A transport
+ * failure still throws so a wedged board is reported instead of being mistaken for an
+ * old one.
+ */
+export interface AdcClockState {
+  /** The firmware implements AUX 7 (width code 1). */
+  readonly supported: boolean;
+  /** The enable bit the host last wrote (bit 0). */
+  readonly enabled: boolean;
+  /** A gated ADC-clock edge was seen in the last ~6.7 ms (bit 1, read-only). */
+  readonly alive: boolean;
+  /** The complete AUX 7 value word; reserved bits should read 0. */
+  readonly raw: number;
+}
+
+const ADC_CLOCK_UNSUPPORTED: AdcClockState = Object.freeze({
+  supported: false, enabled: false, alive: false, raw: 0,
+});
+
+function decodeAdcClock(raw: number): AdcClockState {
+  return {
+    supported: true,
+    enabled: (raw & ADC_CLK_ENABLE) !== 0,
+    alive: (raw & ADC_CLK_ALIVE) !== 0,
+    raw: raw >>> 0,
+  };
+}
+
+function isSelectorMiss(error: unknown): boolean {
+  if (!(error instanceof DiagnosticError)) return false;
+  return error.code === 'device.auxEcho' || error.code === 'device.auxReadyTimeout';
+}
+
+/**
+ * Select AUX 7, retrying a selector the firmware did not acknowledge. The reference
+ * helper uses five attempts 20 ms apart; a failure after that is a firmware that does
+ * not implement the gate, not a transport failure.
+ */
+async function beginAdcClock(
+  bus: RegisterBus, trace: Tracer,
+): Promise<AuxTransaction | null> {
+  for (let attempt = 1; attempt <= ADC_CLK_SELECT_ATTEMPTS; attempt++) {
+    try {
+      const tx = await AuxTransaction.begin(bus, AUX_ADC_CLK, trace);
+      if (tx.payloadLen === 1) return tx;
+      // AUX 7 echoes its index but advertises no payload: the pre-gate firmware.
+      trace({
+        dir: 'info',
+        note: `ADC clock: AUX 7 reports width ${tx.payloadLen}; this firmware has no gate`,
+      });
+      return null;
+    } catch (error) {
+      if (!isSelectorMiss(error)) throw error;
+      if (attempt === ADC_CLK_SELECT_ATTEMPTS) {
+        trace({
+          dir: 'info',
+          note: `ADC clock: AUX ${AUX_ADC_CLK} was never acknowledged; this firmware has no gate`,
+        });
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, ADC_CLK_SELECT_RETRY_MS));
+    }
+  }
+  return null;
+}
+
+/** Read the ADC clock gate. Returns `supported: false` on a pre-gate firmware. */
+export async function readAdcClock(
+  bus: RegisterBus,
+  trace: Tracer = () => {},
+): Promise<AdcClockState> {
+  const tx = await beginAdcClock(bus, trace);
+  if (tx === null) return ADC_CLOCK_UNSUPPORTED;
+  await tx.readPayload();
+  const state = decodeAdcClock(tx.u32(0));
+  trace({
+    dir: 'info',
+    note: `ADC clock: ${state.enabled ? 'enabled' : 'disabled'}` +
+      `${state.enabled ? (state.alive ? ', alive' : ', no activity') : ''}`,
+  });
+  return state;
+}
+
+/**
+ * Write the ADC clock enable and read it back. The alive bit is reported but never
+ * required: PLL_2 is powered down while an idle USB3 link is in its low-power state,
+ * so a freshly enabled clock can legitimately read `enabled: true, alive: false`
+ * until the link is active (during a capture it is).
+ *
+ * Returns `supported: false` without writing on a pre-gate firmware.
+ */
+export async function configureAdcClock(
+  bus: RegisterBus,
+  enabled: boolean,
+  trace: Tracer = () => {},
+): Promise<AdcClockState> {
+  const tx = await beginAdcClock(bus, trace);
+  if (tx === null) return ADC_CLOCK_UNSUPPORTED;
+  await tx.readPayload();
+  tx.setU32(0, enabled ? ADC_CLK_ENABLE : 0);
+  await tx.writePayload();
+  await tx.readPayload();
+  const state = decodeAdcClock(tx.u32(0));
+  if (state.enabled !== enabled) {
+    throw new DiagnosticError('device.adcClockRejected', {
+      enabled: enabled ? 1 : 0,
+      readBack: `0x${state.raw.toString(16).padStart(8, '0')}`,
+    });
+  }
+  trace({
+    dir: 'info',
+    note: `ADC clock ${enabled ? 'enabled' : 'disabled'} verified` +
+      `${state.alive ? ' (alive)' : ''}`,
+  });
+  return state;
 }

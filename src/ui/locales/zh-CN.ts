@@ -283,6 +283,7 @@ export const zhCN: Messages = {
   'diagnostic.device.workerTerminated': 'USB 工作线程传输已终止',
   'diagnostic.device.workerNoStats': 'USB 工作线程未返回统计数据',
   'diagnostic.device.workerNoTemperature': 'USB 工作线程未返回温度',
+  'diagnostic.device.workerNoAdcClock': 'USB 工作线程未返回 ADC 时钟状态',
   'diagnostic.device.workerNoConsole': 'USB 工作线程未返回控制台结果',
   'diagnostic.device.workerUnclaimed': 'USB 工作线程返回“{kind}”时没有任何请求在等待',
   'diagnostic.device.stopTimedOut': '采集停止超过 {ms} ms 超时限制，已强行重置 USB 传输通道',
@@ -340,6 +341,10 @@ export const zhCN: Messages = {
   'diagnostic.device.auxReadyTimeout':
     'aux 选择子 {selector}：读取 {reads} 次后就绪位始终未置位',
   'diagnostic.device.auxEcho': 'aux 选择子 {selector}：设备回显 {echoed}',
+  'diagnostic.device.adcClockRejected':
+    'ADC 时钟使能未生效：写入 {enabled}，读回 {readBack}',
+  'diagnostic.device.adcClockUnavailable':
+    '模拟输入需要 100 MHz ADC 模块时钟，但无法开启（{detail}）',
   'diagnostic.device.auxZeroLength': 'aux 选择子 {selector}：设备报告零长度负载',
   'diagnostic.device.auxValueTooWide':
     'aux 选择子 {selector}：值 {value} 无法放入设备为负载字 {word} 声明的 {advertised} 字节',
@@ -727,6 +732,19 @@ export const zhCN: Messages = {
   'capturePanel.tempUnsupported': '固件不支持（需 202610300413+）',
   'capturePanel.tempUnavailable': '不可用',
   'capturePanel.tempCounterStalled': '（计数器未前进）',
+  'capturePanel.adcClock': 'ADC 时钟',
+  'capturePanel.adcClockHelp':
+    '从固件 S/N 202611241007 起，SLogic32U3 的 100 MHz ADC 模块时钟可由主机开关。slogicweb 在启用模拟输入时自动打开，其他时候关闭，避免空闲板产生 EMI 辐射。',
+  'capturePanel.adcClockUnknown': '—',
+  'capturePanel.adcClockAlwaysOn': '始终开启（此固件无时钟门控）',
+  'capturePanel.adcClockOnAlive': '开启 · 有时钟活动',
+  'capturePanel.adcClockOnIdle': '开启 · 无时钟活动',
+  'capturePanel.adcClockOff': '关闭',
+  'capturePanel.adcClockRequiredOff':
+    '模拟输入需要 ADC 时钟，但当前已关闭；模拟采集将拒绝启动。',
+  'capturePanel.adcClockError': 'ADC 时钟切换失败，请查看控制台。',
+  'capturePanel.analogClockNote':
+    '启用模拟输入时会自动打开 ADC 模块的 100 MHz 时钟，关闭后自动停止（避免 EMI）。',
   'capturePanel.testMode': '设备测试模式（下次采集生效）',
   'capturePanel.testModeHelp':
     '用生成的测试数据替代采集到的输入，以便试用本应用。测试图案和 USB 极限速度由板子生成；软件测试由主机生成，但仍需连接 32 通道板。选择仅在下次采集生效，且不是实际测量。',

@@ -258,6 +258,12 @@ Analog channels are not bus rows. Each analog signal has a row with:
 - The row's right ruler carries the graticule, `V/div` and the trigger level. Dragging
   the trigger line edits the same analog condition as the editor; it is not a second
   trigger.
+- **The ADC module clock follows the analog input.** Firmware S/N 202611241007+ gates the
+  100 MHz pin (R32 AUX 7): the session switches it on while an analog group is active and
+  off otherwise, because the pin is an EMI source while it runs. The Advanced section
+  shows the readback (`on · active`, `on · no activity`, `off`, or `always on` for a
+  pre-gate image); there is no second switch. An analog capture whose clock could not be
+  enabled is refused instead of recording flat codes.
 - An overload badge (amber/red, with text) appears when the ADC clips; it never auto-ranges
   silently. Autoset may choose a new range once, with the change shown. The row's own
   vertical autoset (`A` on the focused ruler, or the ruler's context menu, which also

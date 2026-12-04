@@ -1515,3 +1515,19 @@ snapped to the converter code grid) and the dialog reopened with Overlay checked
 Unchecking it and saving restored both stacked rows and dropped the source chips. Escape
 and a backdrop press close without writing. [UNVERIFIED] the ruler context menu on live
 device data - its layout item is source-pinned only.
+
+## Addendum 2026-12-01 - the ADC module clock readback
+
+**The ADC clock is a readback, not a control.** `src/device/protocol.ts` implements AUX 7
+(select with five 20 ms retries, width-1 feature test, bit 0 enable, bit 1 alive);
+`Slogic16U3.open()` writes it off and `close()` writes it off when it enabled it. The App's
+`adcClockWanted()` is true exactly when a real device capture has an active analog group
+(not a loaded file, not the software test); while a capture runs, its own width
+(`lastCaptureChannels`) decides, so a pending width edit cannot stop the clock under it.
+`syncAdcClock()` serializes writes, coalesces no-ops and never rejects. `startCapture`
+switches it before any capture state is mutated (a `startPreparing` flag refuses a second
+click in that window) and refuses with `device.adcClockUnavailable` if the enable did not
+stick; `installDevice`, `afterChannelChange`, `applySettings` and `finishCapture` resync.
+The Advanced section shows `on · active / on · no activity / off / always on (firmware has
+no gate)` with a help tip, and the analog section repeats the rule in one note. No manual
+override: the rule itself is the requirement (analog on, everything else off for EMI).

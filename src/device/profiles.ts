@@ -352,6 +352,15 @@ export const SLOGIC32U3_PROFILE: DeviceProfile = {
         'offered rates are that PLL\'s divisors from 100 MHz up (or the slower ' +
         'divisors when the link cannot carry the minimum).',
     },
+    {
+      id: 'adc-clock-gate',
+      note: 'Firmware S/N 202611241007 and later powers up with the 100 MHz ADC module ' +
+        'clock (pin E14) off and switches it over R32 AUX function 7: value bit 0 is the ' +
+        'enable, bit 1 the read-only "edge seen" flag, and width code 1 identifies the ' +
+        'feature. An analog group only samples while the clock runs, and the pin is an ' +
+        'EMI source while it runs, so every analog session enables it and every other ' +
+        'session disables it. Pre-gate firmware reports width 0 and always runs.',
+    },
   ],
 };
 

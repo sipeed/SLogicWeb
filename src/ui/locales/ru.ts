@@ -304,6 +304,7 @@ export const ru: Messages = {
   'diagnostic.device.workerTerminated': 'транспорт фонового воркера USB был остановлен',
   'diagnostic.device.workerNoStats': 'воркер USB ответил без статистики',
   'diagnostic.device.workerNoTemperature': 'воркер USB ответил без температуры',
+  'diagnostic.device.workerNoAdcClock': 'воркер USB ответил без состояния тактового генератора АЦП',
   'diagnostic.device.workerNoConsole': 'воркер USB ответил без результата консоли',
   'diagnostic.device.workerUnclaimed': 'воркер USB ответил «{kind}», когда ответ никто не ждал',
   'diagnostic.device.stopTimedOut':
@@ -380,6 +381,10 @@ export const ru: Messages = {
   'diagnostic.device.auxReadyTimeout':
     'селектор aux {selector}: бит готовности не установился за {reads} чтений',
   'diagnostic.device.auxEcho': 'селектор aux {selector}: устройство вернуло эхо {echoed}',
+  'diagnostic.device.adcClockRejected':
+    'включение тактового генератора АЦП не удержалось: записано {enabled}, прочитано {readBack}',
+  'diagnostic.device.adcClockUnavailable':
+    'аналоговому входу нужен тактовый генератор 100 МГц модуля АЦП, но включить его не удалось ({detail})',
   'diagnostic.device.auxZeroLength':
     'селектор aux {selector}: устройство сообщило полезную нагрузку нулевой длины',
   'diagnostic.device.auxValueTooWide':
@@ -771,6 +776,19 @@ export const ru: Messages = {
   'capturePanel.tempUnsupported': 'не поддерживается (прошивка 202610300413+)',
   'capturePanel.tempUnavailable': 'недоступно',
   'capturePanel.tempCounterStalled': '(счётчик не растёт)',
+  'capturePanel.adcClock': 'Тактовый генератор АЦП',
+  'capturePanel.adcClockHelp':
+    'Начиная с прошивки S/N 202611241007 SLogic32U3 может отключать тактовый генератор 100 МГц модуля АЦП. slogicweb включает его при активном аналоговом входе и выключает в остальное время, чтобы простаивающая плата не излучала.',
+  'capturePanel.adcClockUnknown': '—',
+  'capturePanel.adcClockAlwaysOn': 'всегда включён (в прошивке нет ключа)',
+  'capturePanel.adcClockOnAlive': 'включён · активность есть',
+  'capturePanel.adcClockOnIdle': 'включён · активности нет',
+  'capturePanel.adcClockOff': 'выключен',
+  'capturePanel.adcClockRequiredOff':
+    'Аналоговому входу нужен тактовый генератор АЦП, но он выключен; аналоговый захват не начнётся.',
+  'capturePanel.adcClockError': 'Переключение тактового генератора АЦП не удалось; см. консоль.',
+  'capturePanel.analogClockNote':
+    'Тактовый генератор 100 МГц модуля АЦП включается автоматически при активном аналоговом входе и выключается в остальное время (ЭМС).',
   'capturePanel.testMode': 'Тестовый режим устройства (для следующего захвата)',
   'capturePanel.testModeHelp':
     'Заменяет захватываемый вход сгенерированными данными, чтобы проверить приложение. Тестовый шаблон и макс. скорость USB формирует плата; программный тест формируется на хосте и всё равно требует 32-канальную плату. Выбор применяется к следующему захвату и не является измерением.',

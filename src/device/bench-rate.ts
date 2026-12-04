@@ -226,6 +226,13 @@ function recorded32(): Record<number, AuxModel> {
     },
     0x03: { status: 0x00010403, payload: [0x00000136] },
     0x05: { status: 0x00010205, payload: [0] },
+    0x07: {
+      status: 0x00010207,
+      payload: [0],
+      onWord0: (self, value: number) => {
+        self.payload[0] = (value & 1) ? 0x00000003 : 0;
+      },
+    },
   };
 }
 

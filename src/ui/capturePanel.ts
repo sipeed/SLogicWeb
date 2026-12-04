@@ -180,6 +180,19 @@ export interface CapturePanelHost {
   cursors: HTMLElement;
 }
 
+export interface CapturePanelAdcClockView {
+  /** The firmware implements the AUX 7 gate. False = a pre-gate image, clock always on. */
+  supported: boolean;
+  enabled: boolean;
+  alive: boolean;
+  /** Whether a state has been read since the device connected. */
+  known: boolean;
+  /** An active analog group needs the clock on. */
+  required: boolean;
+  /** The last switch attempt failed. */
+  error: boolean;
+}
+
 export interface CapturePanelView {
   settings: CaptureSettings;
   channels: readonly ChannelState[];
@@ -203,6 +216,11 @@ export interface CapturePanelView {
   temperature?: string;
   /** App-owned poll period, 1000 or 100 ms. */
   tempRateMs?: number;
+  /**
+   * The gated 100 MHz ADC module clock (AUX 7); null/absent when no analog-capable
+   * device is connected. The App owns the state and the automatic switching.
+   */
+  adcClock?: CapturePanelAdcClockView | null;
   /** Settings > Developer tools: shows the raw USB register console. Absent = off. */
   developerTools?: boolean;
   running: boolean;
@@ -304,6 +322,9 @@ export class CapturePanel {
   private advancedOpen = false;
   /** The live temperature span in the Advanced section, if it is mounted. */
   private tempValue: HTMLElement | null = null;
+  /** The live ADC clock readback and its warning line in the Advanced section. */
+  private adcClockValue: HTMLElement | null = null;
+  private adcClockNote: HTMLElement | null = null;
   /** The custom threshold being typed, kept across re-renders; null when none is. */
   private thresholdEdit: string | null = null;
   /** True while render() detaches the old tree, so a removed field's blur is inert. */
@@ -1048,6 +1069,10 @@ export class CapturePanel {
       analogNote.textContent = t('capturePanel.analogRateNote');
       analogNote.hidden = capturePanelNoteHidden('capturePanel.analogRateNote');
       chSec.body.appendChild(analogNote);
+      const clockNote = div('panel-note');
+      clockNote.dataset.analogClockNote = '';
+      clockNote.textContent = t('capturePanel.analogClockNote');
+      chSec.body.appendChild(clockNote);
       // The analog group is read as the ADC module's digital output bus, so the same
       // threshold that decodes every other input decodes the samples. When the current
       // choice is not the official module's 3 V level, say which one is, instead of
@@ -1905,6 +1930,30 @@ export class CapturePanel {
     tempRow.append(tempLabel, tempValue, tempRate.el);
     body.appendChild(tempRow);
 
+    // The gated 100 MHz ADC module clock (AUX 7). The App turns it on for an active
+    // analog group and off otherwise; this row is the readback, not a second switch.
+    if (v.adcClock) {
+      const clockRow = div('temperature-row adc-clock-row');
+      const clockLabel = document.createElement('span');
+      clockLabel.className = 'temperature-label';
+      clockLabel.textContent = t('capturePanel.adcClock');
+      const clockValue = document.createElement('span');
+      clockValue.className = 'temperature-value adc-clock-value';
+      clockValue.translate = false;
+      clockValue.textContent = adcClockText(v.adcClock);
+      const clockTip = helpTip(t('capturePanel.adcClockHelp'));
+      this.adcClockValue = clockValue;
+      clockRow.append(clockLabel, clockValue, clockTip);
+      body.appendChild(clockRow);
+      this.adcClockNote = div('panel-note');
+      this.adcClockNote.dataset.adcClockNote = '';
+      body.appendChild(this.adcClockNote);
+      this.fillAdcClockNote(v.adcClock);
+    } else {
+      this.adcClockValue = null;
+      this.adcClockNote = null;
+    }
+
     const testModeOptions: SelectOptionTuple[] = [
       ['0', t('capturePanel.testNormal')],
       ['2', t('capturePanel.testSimulator')],
@@ -1952,6 +2001,24 @@ export class CapturePanel {
   /** The App's temperature poll updates the mounted value without a render. */
   updateTemperature(text: string): void {
     if (this.tempValue?.isConnected) this.tempValue.textContent = text;
+  }
+
+  /** The App's clock sync updates the mounted readback without rebuilding the panel. */
+  updateAdcClock(view: CapturePanelAdcClockView): void {
+    if (this.adcClockValue?.isConnected) this.adcClockValue.textContent = adcClockText(view);
+    this.fillAdcClockNote(view);
+  }
+
+  private fillAdcClockNote(view: CapturePanelAdcClockView): void {
+    const note = this.adcClockNote;
+    if (!note?.isConnected) return;
+    let text = '';
+    if (view.error) text = t('capturePanel.adcClockError');
+    else if (view.required && view.supported && !view.enabled) {
+      text = t('capturePanel.adcClockRequiredOff');
+    }
+    note.textContent = text;
+    note.hidden = text === '';
   }
 
   /** The raw USB register console (developer tools only). */
@@ -2248,6 +2315,15 @@ export function analogGainReadout(gain: number): string {
 /** A voltage magnitude with at most three significant digits: 15, 5, 1.5, 0.15. */
 export function formatVoltsNumber(volts: number): string {
   return String(Number(volts.toPrecision(3)));
+}
+
+/** The Advanced row's one-line ADC clock state. */
+export function adcClockText(view: CapturePanelAdcClockView): string {
+  if (!view.known) return t('capturePanel.adcClockUnknown');
+  if (!view.supported) return t('capturePanel.adcClockAlwaysOn');
+  if (!view.enabled) return t('capturePanel.adcClockOff');
+  return view.alive
+    ? t('capturePanel.adcClockOnAlive') : t('capturePanel.adcClockOnIdle');
 }
 
 function analogButton(

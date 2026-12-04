@@ -18,7 +18,7 @@
 import type { Stats, StartOptions } from './slogic16u3.js';
 import type { DiagnosticVars } from '../diagnostics.js';
 import type {
-  CaptureConfig, DieTemperatureReading, SampleSink, TransportDeadReason,
+  AdcClockReading, CaptureConfig, DieTemperatureReading, SampleSink, TransportDeadReason,
 } from './types.js';
 import type { TraceEntry } from './protocol.js';
 
@@ -38,6 +38,8 @@ export type ToWorker =
   | { kind: 'console'; command: string }
   | { kind: 'temperature' }
   | { kind: 'recalibrate-ddr' }
+  | { kind: 'adc-clock-read' }
+  | { kind: 'adc-clock-set'; enabled: boolean }
   | { kind: 'ack'; id: number };
 
 /**
@@ -82,6 +84,7 @@ export type FromWorker =
   | { kind: 'stats'; stats: Stats }
   | { kind: 'console'; result: string }
   | { kind: 'temperature'; reading: DieTemperatureReading }
+  | { kind: 'adc-clock'; reading: AdcClockReading }
   | { kind: 'ddr-calibrated' }
   | { kind: 'started' }
   | { kind: 'stopped' }

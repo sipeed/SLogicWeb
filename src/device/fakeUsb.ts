@@ -181,6 +181,23 @@ export function recorded(): Record<number, AuxModel> {
     0x03: { status: 0x00010403, payload: [0x00000136] },
     0x04: { status: 0x00010804, payload: [0] },
     0x05: { status: 0x00010205, payload: [0] },
+    0x07: adcClockModel(),
+  };
+}
+
+/**
+ * AUX 7 (ADC clock gate, firmware S/N 202611241007+): width code 1, value bit 0 is the
+ * enable and bit 1 mirrors it as "alive". A pre-gate image is modelled by omitting the
+ * entry, or by a model whose width code is 0.
+ */
+export function adcClockModel(): AuxModel {
+  return {
+    status: 0x00010207,
+    payload: [0],
+    onWord0: (self, value) => {
+      const enabled = value & 1;
+      self.payload[0] = enabled ? 0x00000003 : 0;
+    },
   };
 }
 
@@ -395,5 +412,6 @@ export function recorded32(): Record<number, AuxModel> {
     0x03: { status: 0x00010403, payload: [0x00000136] },
     0x04: { status: 0x00010804, payload: [0] },
     0x05: { status: 0x00010205, payload: [0] },
+    0x07: adcClockModel(),
   };
 }

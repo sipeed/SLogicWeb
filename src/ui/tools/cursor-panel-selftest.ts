@@ -81,7 +81,7 @@ const edgeMethodsSource = slice(app,
 
 {
   const owner = slice(panel, 'export interface CapturePanelHost {',
-    'export interface CapturePanelView {').trim();
+    'export interface CapturePanelAdcClockView {').trim();
   check('the panel is constructed over the page-container pair and keeps no single root',
     owner === 'export interface CapturePanelHost {\n  capture: HTMLElement;\n  cursors: HTMLElement;\n}' &&
     panel.includes('private readonly host: CapturePanelHost,') &&

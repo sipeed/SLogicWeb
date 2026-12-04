@@ -307,6 +307,7 @@ export const fr: Messages = {
   'diagnostic.device.workerTerminated': 'le transport du worker USB a été arrêté',
   'diagnostic.device.workerNoStats': 'le worker USB a répondu sans statistiques',
   'diagnostic.device.workerNoTemperature': 'le worker USB a répondu sans température',
+  'diagnostic.device.workerNoAdcClock': 'le worker USB a répondu sans état d’horloge ADC',
   'diagnostic.device.workerNoConsole': 'le worker USB a répondu sans résultat de console',
   'diagnostic.device.workerUnclaimed':
     'le worker USB a répondu « {kind} » alors que personne n’attendait',
@@ -388,6 +389,10 @@ export const fr: Messages = {
   'diagnostic.device.auxReadyTimeout':
     'sélecteur aux {selector} : bit de disponibilité jamais armé après {reads} lectures',
   'diagnostic.device.auxEcho': 'sélecteur aux {selector} : l’appareil a renvoyé l’écho {echoed}',
+  'diagnostic.device.adcClockRejected':
+    'l’activation de l’horloge ADC n’a pas tenu : écrit {enabled}, relu {readBack}',
+  'diagnostic.device.adcClockUnavailable':
+    'l’entrée analogique exige l’horloge 100 MHz du module ADC, mais elle n’a pas pu être activée ({detail})',
   'diagnostic.device.auxZeroLength':
     'sélecteur aux {selector} : l’appareil a annoncé une charge utile de longueur nulle',
   'diagnostic.device.auxValueTooWide':
@@ -780,6 +785,19 @@ export const fr: Messages = {
   'capturePanel.tempUnsupported': 'non pris en charge (micrologiciel 202610300413+)',
   'capturePanel.tempUnavailable': 'indisponible',
   'capturePanel.tempCounterStalled': '(compteur figé)',
+  'capturePanel.adcClock': 'Horloge ADC',
+  'capturePanel.adcClockHelp':
+    'Le SLogic32U3 peut couper son horloge 100 MHz du module ADC depuis le micrologiciel S/N 202611241007. slogicweb l’active lorsqu’une entrée analogique est activée et la coupe sinon, pour qu’une carte au repos ne rayonne pas.',
+  'capturePanel.adcClockUnknown': '—',
+  'capturePanel.adcClockAlwaysOn': 'toujours active (micrologiciel sans porte)',
+  'capturePanel.adcClockOnAlive': 'active · activité détectée',
+  'capturePanel.adcClockOnIdle': 'active · aucune activité',
+  'capturePanel.adcClockOff': 'coupée',
+  'capturePanel.adcClockRequiredOff':
+    'L’entrée analogique exige l’horloge ADC, mais elle est coupée ; une capture analogique refusera de démarrer.',
+  'capturePanel.adcClockError': 'Le commutateur d’horloge ADC a échoué ; voir la console.',
+  'capturePanel.analogClockNote':
+    'L’horloge 100 MHz du module ADC est activée automatiquement lorsqu’une entrée analogique est active, et coupée sinon (CEM).',
   'capturePanel.testMode': 'Mode de test de l’appareil (prochaine capture)',
   'capturePanel.testModeHelp':
     'Remplace l’entrée capturée par des données générées pour essayer l’application. Le motif de test et le débit USB maximal sont produits par la carte ; le test logiciel est produit par l’hôte et nécessite quand même la carte 32 canaux. Le choix s’applique à la prochaine capture et n’est pas une mesure.',

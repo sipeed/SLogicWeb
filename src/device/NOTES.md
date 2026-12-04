@@ -1855,3 +1855,82 @@ sample across chunk boundaries, and can pin the counter of the first sample. Pin
 makes a missing prefix detectable: without it, any suffix of the pattern is itself a valid
 pattern at a later counter, which is exactly the head bug. Self-test sections 2, 3, 4, 4b and
 4p now pin 0 (no trigger is armed) and verify every sample instead of only the head.
+
+## Addendum 2026-12-01 - the 32U3 ADC module clock is gated (AUX 7)
+
+Firmware delivered as S/N `202611241007` (image `LA_60K_U3_V4_BASELINE_ENC.bin`, vendor
+note `20261124-r32-aux7-adc-clk-host-driver-note.md`) gates the 100 MHz clock output for
+the external ADC module (`adc_clk_o`, pin E14). It is **static low at power-up**; a host
+turns it on over R32 AUX function 7:
+
+- selector: write index 3 (`R32_AUX`) = 7, then read the echo;
+- value: index 4, bit 0 = enable (reset 0), bit 1 = read-only "a gated edge was seen in
+  the last ~6.7 ms";
+- width code 1 (`0x00010207` echo) is the feature test; width 0 (or a selector that never
+  acknowledges after 5 attempts 20 ms apart) is the pre-gate firmware whose pin always
+  runs - do not write it.
+
+The enable survives the `REG_CTRL[1]` soft reset, and is cleared by power-up and by a
+USB3 warm/hot reset or re-enumeration. In USB2 fallback a bus reset does **not** clear
+it, so `open()` writes 0 unconditionally (this transport already clears the soft reset)
+and `close()` writes 0 when it turned the clock on. That is the only state every session
+can promise before it knows whether it needs an analog input, and it is why an idle board
+cannot leave the 100 MHz pin radiating.
+
+An analog group only samples while the clock runs, so the page turns AUX 7 on exactly
+while an analog group is active and off otherwise (the software test synthesizes its
+codes and keeps it off). An analog capture whose enable did not stick is refused with
+`device.adcClockUnavailable` rather than recording flat codes. `alive` is reported but
+never required on enable: PLL_2 is powered down while an idle USB3 link is in its
+low-power state, so `en=1 alive=0` is expected until the link is active.
+
+The firmware note also says the new gate-based CLKDIV changes the 100 MHz phase
+(enable-dependent 0/2.5/5/7.5 ns plus divider latency vs the old PLL output); the
+B-ADC1 tap 15 path is unchanged. The analog scale/trigger constants do not move: the
+converter still drives the same parallel bus and the firmware change is in the clock
+output, not the capture path.
+
+Offline coverage: the fake AUX model (`adcClockModel`) reports width 1 and mirrors bit 0
+into bit 1; `offline-test.ts` checks the default-off read, enable/disable/readback, the
+pre-gate width-0 answer, an unready selector, a swallowed write, and the open/close
+state. `adc-clock-selftest.ts` pins the App rule (analog group on, everything else off),
+the worker messages and the Advanced readback.
+
+**Hardware acceptance, 2026-12-04.** SLogic32 U3 enumerating as S/N `202611241007`
+(10 Gbit/s), image SHA-256 `496b56ce...0886` as the vendor README states, official ADC
+module on A0 with its input open, headless Chromium with a pre-seeded WebUSB grant.
+Identical settings for both builds: 8 ch, 100 MS/s, threshold 1.5 V, Single 10 ms
+(1,000,000 samples), A0 analog on; codes rebuilt MSB-first from D0..D7.
+
+| run | AUX 7 | D0..D7 transitions in 10 ms | MSB code |
+|---|---|---|---|
+| old build `dadc41a`, first after power-up | `0x0` (echo `0x00010207`) | 0 on every line | constant 1 (D7 high) |
+| this build | off at open, `0x3` with A0 on, `0x0` with A0 off | D6 1032, D7 55843 | 125..127, mean 126.03 |
+| old build again, after the clock had run | `0x0` | 0 on every line | constant 126 |
+
+The last row is the trap for any old/new comparison: with the clock stopped the module's
+outputs hold the last converted code, so after one clocked capture the old build reads a
+plausible frozen ~0 V (126) and draws the same flat line at 10 V/div. Only right after a
+power-up does it read the power-up state (here code 1, not 0: D7 sits high). Judge the
+clock by activity - transitions on the low bits, Vpp of a few codes rather than 0 - or
+power-cycle the board before testing a build without AUX 7.
+
+**ADC parameter re-check on this firmware, 2026-12-04** (same board and module, input
+open, this build, about 30 captures of 10 ms, codes decoded independently D0 = MSB and
+compared with the app's `readMeasureSamples`):
+
+- *Bit order*: 0 mismatches between the two decoders over 4.6 M samples; an LSB-first
+  reading would scatter to 127 ± 11 where MSB-first gives 126 ± 0.11.
+- *Threshold*: 0.9, 1.2, 1.5, 1.8 and 2.5 V give the same distribution (mean 126.00,
+  codes 125..127, D0..D5 never toggle): the 3 V bus has wide margin around 1.5 V.
+- *Capture timing* (the vendor's warning that the gated clock's phase depends on the
+  enable instant, 0/2.5/5/7.5 ns): at 200 MS/s every code run has an even length - no
+  run of 1, 3, 5 or 7 samples in any capture - so each 100 MHz conversion is taken twice
+  and no sample lands on a transition. That held through 8 clock re-enables (AUX 7 read
+  `0x0` then `0x3` each time); 100 and 160 MS/s showed no spike (no code 3+ away from both
+  neighbours). Rates above 200 MS/s were not run: 8 ch at 400/800 MS/s is 400/800 MB/s,
+  past what this transport has sustained, and an overrun wedged this board before.
+- *Zero*: the open input reads 126.00 in every capture, against the profile's 128 (2 LSB,
+  -0.27 V at 1x). An open input is not 0 V; the zero needs the input grounded.
+- *Scale* (137.2549 mV/LSB), the 2x/4x/8x presets and transition glitches on a moving
+  signal need a known stimulus and were not measured.

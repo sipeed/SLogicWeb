@@ -14,7 +14,8 @@ Everything runs locally; there are no accounts and no cloud.
 - Single, Repeat and Loop capture with digital and qualified analog triggers, pre-trigger
   and a conservative, link-aware default rate.
 - Analog rows from the ADC module with a declared gain, V/div, autoset and a graticule
-  that follows the row height.
+  that follows the row height; the ADC module's gated clock follows the analog input
+  automatically (on for analog, off otherwise for EMI).
 - 130+ sigrok decoders (Pyodide), a searchable results list and CSV/TXT export.
 - Open `.sr` and `.lwcap`; save `.lwcap`, `.sr`, `.vcd` and `.csv`.
 - Installable offline app (service worker), plus a single-file portable build.

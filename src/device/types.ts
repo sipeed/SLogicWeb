@@ -79,6 +79,16 @@ export interface DieTemperatureReading {
   readonly valid: boolean;
 }
 
+/**
+ * The gated 100 MHz ADC module clock (AUX 7 on firmware S/N 202611241007+).
+ *
+ * `supported: false` is the pre-gate firmware whose clock is not switchable and
+ * always runs; it is not an error. A host that wants an analog capture turns the
+ * clock on, and every host session that does not use an analog input must turn it
+ * off again: the clock radiates EMI while enabled.
+ */
+export type AdcClockReading = import('./protocol.js').AdcClockState;
+
 export type TransportDeadReason =
   | 'loop-unsettled'
   | 'reclaim-failed'
@@ -116,6 +126,18 @@ export interface Device {
   usbControl?(command: string): Promise<string>;
   /** Die temperature; readable during a capture (R32_ADC_TEMP). */
   readTemperature?(): Promise<DieTemperatureReading>;
+  /**
+   * Read the gated ADC module clock (AUX 7). Optional because only a model with an
+   * analog module and a gating firmware exposes it; unsupported firmware reports
+   * `supported: false` rather than throwing.
+   */
+  readAdcClock?(): Promise<AdcClockReading>;
+  /**
+   * Switch the ADC module clock. Must be on whenever an analog group is being
+   * sampled and off otherwise (EMI compliance); a pre-gate firmware returns
+   * `supported: false` and writes nothing.
+   */
+  setAdcClock?(enabled: boolean): Promise<AdcClockReading>;
   /** Pulse the DDR3 recalibration reset (R32_DBG_CTRL[1]); safe during a capture. */
   recalibrateDdr?(): Promise<void>;
   start(

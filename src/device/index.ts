@@ -7,7 +7,7 @@ import { USB_FILTERS } from './usbCore.js';
 import { workerTransport } from './workerTransport.js';
 
 export type {
-  CaptureConfig, CaptureStartOptions, Device, DieTemperatureReading, SampleSink,
+  AdcClockReading, CaptureConfig, CaptureStartOptions, Device, DieTemperatureReading, SampleSink,
 } from './types.js';
 export {
   PROFILES,
