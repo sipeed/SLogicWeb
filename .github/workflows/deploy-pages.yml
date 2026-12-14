@@ -56,8 +56,8 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: Test Kodo publisher
-        run: node --test .github/scripts/upload-qiniu.test.mjs
+      - name: Test the OSS publisher
+        run: node --test .github/scripts/upload-oss.test.mjs
 
       - name: Install dependencies
         run: npm ci
@@ -96,7 +96,7 @@ jobs:
                 sub_service/ota/firmware.json \
                 sub_service/ota/src \
                 dist/ota/
-          # Preserve /ota without a slash on Kodo, which has no directory redirect.
+          # Preserve /ota without a slash on OSS, which has no directory redirect.
           cp .github/scripts/ota-redirect.html dist/ota-redirect.html
 
       - name: Upload Pages artifact
@@ -115,16 +115,26 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
-  # Keep Pages for overseas users/rollback. Publish the SAME artifact to Kodo before
-  # purging the mainland CDN; never refresh an origin that still has the old release.
-  purge-cdn:
+  # Mainland China: slogic.sipeed.com's default DNS line points at the Alibaba Cloud CDN
+  # in front of the private OSS bucket below (overseas users get GitHub Pages). Publish
+  # the SAME artifact there, then refresh and verify an edge. Credentials come from
+  # GitHub OIDC; no long-lived key. The repository uses immutable OIDC subjects, so the
+  # role trusts sub "repo:sipeed@44034752/SLogicWeb@1397218991:ref:refs/heads/main" only.
+  publish-aliyun:
     needs: deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OSS_BUCKET: slogic-sipeed-com
+      OSS_REGION: cn-shenzhen
+      ALIBABA_CLOUD_REGION_ID: cn-shenzhen
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The exact files Pages just published: the edge is checked against these bytes.
       - name: Download the Pages artifact
         uses: actions/download-artifact@v4
         with:
@@ -136,30 +146,34 @@ jobs:
           mkdir -p "$RUNNER_TEMP/site"
           tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
 
-      - name: Set up Node for Kodo upload
+      - name: Set up Node for OSS upload
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Upload the same artifact to the Qiniu origin bucket
-        env:
-          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
-          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
-          QINIU_BUCKET: ${{ vars.QINIU_BUCKET }}
-        run: node .github/scripts/upload-qiniu.mjs "$RUNNER_TEMP/site"
+      - name: Configure Alibaba Cloud credentials (OIDC)
+        # Pinned: this job can write the production origin bucket.
+        uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6 # v1
+        with:
+          role-to-assume: acs:ram::1824639180648842:role/deploy-slogicweb
+          oidc-provider-arn: acs:ram::1824639180648842:oidc-provider/github-actions
+          role-session-name: slogicweb-${{ github.run_id }}
+          # Outlive the job timeout: an expired token turns uploads into 403s, which are not retried.
+          role-session-expiration: 3600
 
-      - name: Purge the Qiniu CDN and verify an edge
-        env:
-          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
-          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
-        run: .github/scripts/purge-qiniu-cdn.sh "$RUNNER_TEMP/site"
+      - name: Setup Aliyun CLI
+        uses: aliyun/setup-aliyun-cli-action@09a5f86915bb556e27bf050e9a5e339aeb073df5 # v1
+        with:
+          version: 3.6.4
+
+      - name: Upload the same artifact to the OSS origin bucket
+        run: node .github/scripts/upload-oss.mjs "$RUNNER_TEMP/site"
+
+      - name: Refresh the Alibaba Cloud CDN and verify an edge
+        run: .github/scripts/purge-aliyun-cdn.sh "$RUNNER_TEMP/site"
 
       # Source maps are only fetched by DevTools and the entry map is renamed on every
-      # build, so they go up after the purge and never fail or delay the deploy.
-      - name: Upload source maps to the Qiniu origin (best-effort)
+      # build, so they go up last and never fail or delay the deploy.
+      - name: Upload source maps to the OSS origin (best-effort)
         continue-on-error: true
-        env:
-          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
-          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
-          QINIU_BUCKET: ${{ vars.QINIU_BUCKET }}
-        run: node .github/scripts/upload-qiniu.mjs --source-maps "$RUNNER_TEMP/site"
+        run: node .github/scripts/upload-oss.mjs --source-maps "$RUNNER_TEMP/site"
