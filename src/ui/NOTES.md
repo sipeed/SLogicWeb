@@ -1531,3 +1531,112 @@ stick; `installDevice`, `afterChannelChange`, `applySettings` and `finishCapture
 The Advanced section shows `on · active / on · no activity / off / always on (firmware has
 no gate)` with a help tip, and the analog section repeats the rule in one note. No manual
 override: the rule itself is the requirement (analog on, everything else off for EMI).
+
+## Addendum 2026-12-24 - the ADC clock noise filter
+
+**Prediction, recorded before measurement.** Reusing the native scope's zero-phase notch
+on the web app's reconstructed ADC codes should remove the SLogic32U3 ADC module's 50 MHz
+power-supply spur from the trace, measurements and FFT without touching the captured
+bytes, the hardware/software triggers or the saved files. It should be one global option
+(the native one is instrument-global), default off, discoverable in the Capture panel's
+analog section beside the ADC clock note.
+
+**Implementation.** `src/dsp/analogNoiseFilter.ts` carries the biquad (50 MHz, Q 100,
+unity DC gain) and the forward/backward passes from `SLogicOscilloscope.cpp`: the same
+fold into 0..Nyquist below 100 MS/s, the same initial states at the capture edges, and a
+pole-decay margin (`ADC_NOISE_FILTER_DECAY = 1e-9`, capped at 16384 samples) so
+`readMeasureSamples({noiseFilter: true})` can filter a padded window and return
+`Float64Array` fractional code-equivalents. Unknown samples split the filter into runs
+and stay NaN; the reader's existing truncation/gap accounting and raw path are unchanged.
+The `codes` type widened to `Uint8Array | Float64Array`, so the measurement scan gained
+an explicit `fractional` mode (finite codes accepted, hysteresis kept, the raw-bus
+transition-glitch shape skipped because a float code cannot satisfy its integer bitwise
+test); raw codes keep the old integer validation and test. The reference snapshot stores
+raw codes as `Uint8Array` and filtered ones as `Float32Array`, never aliasing the reader's
+buffer.
+
+**UI and persistence.** The Acquire panel's analog section renders one
+`analogNoiseFilterRow` checkbox (`onAnalogNoiseFilter`) when an analog group is active,
+with a help tip stating that the raw capture, triggers and saved files stay unfiltered.
+The App stores `analogNoiseFilter` in the workspace (absent/false/invalid -> off, only
+literal true serializes), and exposes `setAnalogNoiseFilter`/`getAnalogNoiseFilter` on
+the debug surface for external acceptance. Toggling it is analysis-only: no device
+command, no capture restart. Trace (`analogFrame`) and hover (`busValueAtFiltered`) read
+through the flag; autoset's frame range follows the filtered trace. Measurement rows,
+the capture measurement job, FFT, XY, cursor voltage chips and the statistics key all
+carry the flag, and the FFT/XY/measurement/capture-job cache keys include it so a stale
+unfiltered result cannot survive the switch. References save through the same reader.
+The trace envelope uses the filtered exact frame up to `ANALOG_FILTER_FRAME_WINDOW`
+(2^20 visible samples); above that it keeps the raw envelope because the 500 kHz-wide
+notch's time-domain change is far below one code and filtering millions of samples per
+redraw would stall a frame. The measurement/FFT/XY readers are already bounded (64 Ki-sample
+prefix, 1 Mi-sample adaptive/full read, 65,536 XY pairs), so their padded reads stay
+bounded too.
+
+**Verification.** `src/dsp/analogNoiseFilterSelftest.ts` pins the folded coefficients,
+unity DC gain, Q-100 radius, constant/impulse symmetry (zero phase), removal of an
+encoded Nyquist spur to below 1e-6 in the interior, passband 1/10 MHz preservation,
+window-vs-whole-capture padding agreement, gap isolation and the drop of the FFT peak at
+50 MHz (100 MS/s, alternating 127/128 store). `src/ui/tools/analog-noise-filter-selftest.ts`
+builds the panel row on `fakeDom`, checks the checkbox callback and checked state, the
+filtered trace envelope and hover value, `runMeasurement` on filtered codes, the App
+persistence/setter wiring, and the shared-reader/cache-key flags. The full edit list:
+`src/dsp/analogNoiseFilter.ts`, `src/ui/measureSamples.ts`,
+`src/ui/measurementState.ts`, `src/ui/measureCaptureJob.ts`,
+`src/ui/measurementStats.ts`, `src/ui/cursorVoltages.ts`, `src/ui/referenceTraces.ts`,
+`src/ui/busView.ts`, `src/ui/capturePanel.ts`, `src/ui/app.ts`,
+`src/ui/workspacePreferences.ts`, the four locale catalogs, `src/ui/style.css`, and
+`docs/{DESIGN,ARCHITECTURE}.md`.
+
+**Q choice from the 200 MS/s reference capture.** `SLogic32U3_8ch_200MHz_20261224-153336.lwcap`
+(200 MS/s, 1 s, D6/D7 toggling, A0 codes 129/130) shows the 50 MHz spur at exactly
+50,000,000 Hz in every 65,536-sample window and in a 4M-point Blackman window, with its
+strongest close sidebands around +/-90-110 kHz (worst local peaks about -97 dBFS raw) and
+weaker structure through +/-500 kHz. Simulated on ten 1M-point Blackman windows, Q=100
+(500 kHz wide) leaves the 50 MHz peak at -192 dBFS (raw -62 dBFS) and the 150-500 kHz
+sideband ring at -109.8 dBFS worst case while the 500 kHz-1 MHz ring stays at the raw
+-98 dBFS level (outside the notch); Q=200 (250 kHz) raises the 150-500 kHz ring to
+-101.9 dBFS, so Q=100 is the chosen compromise. This is analysis-only; the captured
+bytes and triggers are untouched.
+
+## Addendum 2026-12-24 - the 800 MS/s clock-harmonic comb
+
+**Measurement.** Two 800 MS/s captures were used. `SLogic32U3_8ch_800MHz_20261224-154636.lwcap`
+(1 s, A0 codes 129/130) resolves the odd-50 MHz lines that lower-rate captures fold onto
+50 MHz: with a 4M-point Blackman spectrum they are at 50, 150, 250 and 350 MHz, -66.7,
+-75.8, -79.3 and -80.8 dBFS (worst over the capture -61.8 to -77.5 dBFS), with the same
+close-sideband structure around every one (peaks at +/-75, 90, 100 and 101.5 kHz, -32 to
+-33 dBc; -60 dB width about 22.5 kHz). The second capture
+`SLogic32U3_8ch_800MHz_20261224-154935.lwcap` (2 s, mostly code 130 with occasional
+128/129) additionally resolves the 100 MHz clock's own harmonics at 100/200/300/400 MHz:
+all four are about -106.5 dBFS, 23 dB above the local -129.5 dBFS median, while the odd
+lines are weaker (-78.3/-87.3/-90.7/-92.0 dBFS). Together the two captures show every
+multiple of 50 MHz from 50 to 400 MHz. At 200 MS/s the odd lines fold to 50 MHz (and the
+100 MHz harmonics to 50/100), which is why the single 50 MHz notch covered the lower-rate
+case; 800 MS/s resolves the rest.
+
+**Implementation.** `adcNoiseFilterFrequencies(samplerate)` returns the folded 50 MHz
+comb as every multiple of `gcd(50 MHz, fs)` up to Nyquist (including Nyquist): every
+50 MHz from 50 to 400 at 800 MS/s, 50/100/150/200 at 400, 50/100 at 200, 50 at 100 and
+every 10 MHz from 10 to 80 at 160. `adcNoiseNotches` builds one biquad per distinct
+frequency with the same absolute 500 kHz width, so Q is f / 500 kHz (100 at 50 MHz,
+200 at 100 MHz, 800 at 400 MHz), rather than Q=100 at every frequency which would widen
+the higher notches to several MHz for no benefit given the measured equal sideband
+offsets. `applyAdcNoiseNotch` applies every notch forward/backward in turn;
+`adcNoiseFilterMargin` takes the tightest pole radius (all share the same radius for a
+fixed width) and stays within the 16384-sample cap at 800 MS/s (10554 samples). The UI
+label/help are now "ADC clock noise filter" in all four catalogs, still one persisted
+boolean and one checkbox in the analog section; everything downstream (trace, hover,
+cursor, measurements, FFT/XY, references, cache keys) is unchanged.
+
+**Verification on the captures.** On the first capture, filtering a 40.96 ms region and
+analyzing the central 20.97 ms with Blackman drops 50/150/250/350 MHz to -199.8/-208.9/
+-212.5/-213.9 dBFS and the 100-500 kHz sideband ring by 6-7 dB. On the second capture
+the same run drops 50/100/150/200/250/300/350/400 MHz from -78.3/-106.5/-87.3/-106.5/
+-90.7/-106.5/-92.0/-109.3 dBFS to -201.9/-224.1/-210.8/-224.1/-214.4/-224.1/-216.2/
+-247.7 dBFS, with the 100-500 kHz sideband ring down 8-9 dB. The synthetic 800 MS/s comb
+test removes all eight 50 MHz lines and preserves a 75 MHz tone; the 160 MS/s folded
+frequency test pins 10..80 MHz. The wide intermodulation clusters around each line
+(e.g. 50 +/- 6.25 or +/- 16.25 MHz) coincide with baseband components and are outside
+the clock comb; they are not notched. This is analysis-only; raw bytes, triggers and
+saved files are untouched.

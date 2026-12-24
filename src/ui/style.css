@@ -1983,6 +1983,12 @@ html.resizing { cursor: col-resize; user-select: none; }
   height: 18px; min-height: 18px; padding: 0 4px; gap: 2px; font-size: 10px; line-height: 16px;
 }
 .analog-cell .help-tip { margin-left: 0; }
+.analog-noise-filter-label {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer;
+  font-size: 10px; color: var(--text80); line-height: 1.4;
+}
+.analog-noise-filter-label input { margin: 0; accent-color: var(--primary); }
+.analog-noise-filter-label span { min-width: 0; }
 .analog-gain-confirm {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   padding-left: 4px;

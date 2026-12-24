@@ -896,6 +896,7 @@ const stopReasonVocabulary:
     'hysteresis: qualification.analogHysteresis,',
     'artifactWindow: qualification.analogArtifactSamples,',
     'samplerate,',
+    'filtered: this.analogNoiseFilter,',
   ];
   const missing = fields.filter((needle) => !builder.includes(needle));
   const keepsEveryField = (source: string): boolean =>

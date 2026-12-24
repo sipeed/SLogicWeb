@@ -51,6 +51,13 @@ export interface AnalogRunQualifierConfig {
   hysteresis: number;
   /** Artifact window W in samples (>= 0). */
   window: number;
+  /**
+   * The stream is fractional (a filtered analog waveform), not integer converter codes.
+   * Hysteresis still applies, but the bit-OR transition-glitch rejection is skipped: the
+   * glitch shape is a property of the raw converter bus, and a float running code cannot
+   * satisfy `isAdcGlitchRun`'s integer bitwise test.
+   */
+  fractional?: boolean;
 }
 
 export class AnalogRunQualifier {
@@ -60,6 +67,7 @@ export class AnalogRunQualifier {
   readonly arm: number;
   readonly window: number;
   readonly hysteresis: number;
+  readonly fractional: boolean;
   /** Armed: the next real candidate run fires. */
   armed = false;
   /** Previous code, -1 when there is none (start, gap, reset). */
@@ -72,7 +80,7 @@ export class AnalogRunQualifier {
   /** The run's `a` (-1: none, judge against `b` alone). */
   private runA = -1;
   /** The run's codes, fewer than W while it is pending. */
-  private readonly run: Uint8Array;
+  private readonly run: Float64Array;
 
   constructor(cfg: AnalogRunQualifierConfig) {
     this.rising = cfg.rising;
@@ -82,7 +90,8 @@ export class AnalogRunQualifier {
       : Math.min(255, cfg.level + cfg.hysteresis);
     this.window = cfg.window;
     this.hysteresis = cfg.hysteresis;
-    this.run = new Uint8Array(Math.max(1, cfg.window));
+    this.fractional = cfg.fractional === true;
+    this.run = new Float64Array(Math.max(1, cfg.window));
   }
 
   /** Forget the arm, any pending run and the predecessor (a gap or a restart). */
@@ -120,7 +129,8 @@ export class AnalogRunQualifier {
       if (onSide) {
         if (this.runLen >= this.window - 1) fired = this.decideReal();
         else this.run[this.runLen++] = code;
-      } else if (isAdcGlitchRun(this.run, 0, this.runLen, this.runA, code, this.hysteresis)) {
+      } else if (!this.fractional &&
+        isAdcGlitchRun(this.run, 0, this.runLen, this.runA, code, this.hysteresis)) {
         // `code` is b and the run ended within W with every code a glitch of a and b.
         this.pending = ANALOG_RUN_NONE;
       } else {

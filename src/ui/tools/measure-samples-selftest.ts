@@ -44,7 +44,7 @@ function fixtureStore(): SampleStore {
   return store;
 }
 
-function firstMismatch(actual: Uint8Array, expected: Uint8Array, offset: number): number {
+function firstMismatch(actual: ArrayLike<number>, expected: ArrayLike<number>, offset: number): number {
   const n = Math.min(actual.length, expected.length - offset);
   for (let i = 0; i < n; i++) if (actual[i] !== expected[offset + i]) return i;
   return -1;

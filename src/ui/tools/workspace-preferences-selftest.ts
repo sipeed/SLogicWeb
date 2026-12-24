@@ -119,6 +119,25 @@ check('literal false and true survive parsing without coercion',
 }
 
 {
+  // The ADC clock noise filter is an opt-in preference: literal true round-trips, off
+  // and every non-boolean value stay absent.
+  const base = { version: WORKSPACE_SCHEMA_VERSION, detailedLabels: true } as const;
+  const defaultRaw = serializeWorkspaceSnapshot(base);
+  const onRaw = serializeWorkspaceSnapshot({ ...base, analogNoiseFilter: true });
+  const offRaw = serializeWorkspaceSnapshot({ ...base, analogNoiseFilter: false });
+  const restored = parseWorkspaceSnapshot(onRaw);
+  const junk = ['yes', 1, null, {}, []].map((analogNoiseFilter) =>
+    parseWorkspaceSnapshot(JSON.stringify({ ...base, analogNoiseFilter }))?.analogNoiseFilter);
+  const legacy = parseWorkspaceSnapshot(JSON.stringify(base));
+  check('the ADC clock noise filter writes only literal true and old/false/invalid saves default off',
+    !defaultRaw.includes('analogNoiseFilter') && !offRaw.includes('analogNoiseFilter') &&
+      onRaw === '{"version":1,"detailedLabels":true,"analogNoiseFilter":true,"analyzers":[]}' &&
+      restored?.analogNoiseFilter === true && legacy?.analogNoiseFilter === undefined &&
+      junk.every((value) => value === undefined),
+    `on=${onRaw}, off=${offRaw}, restored=${restored?.analogNoiseFilter}, junk=${junk.join('/')}`);
+}
+
+{
   const base = { version: WORKSPACE_SCHEMA_VERSION, detailedLabels: true } as const;
   const defaultRaw = serializeWorkspaceSnapshot(base);
   const mergedRaw = serializeWorkspaceSnapshot({ ...base, analogLayout: 'merged' });
@@ -1654,7 +1673,8 @@ const expectedWriters = [
   'adoptCapture', 'adoptDeviceChannels', 'afterChannelChange', 'applySettings', 'applySidebar',
   'attachAnalyzer', 'configureAnalogGain', 'configureBusScope', 'configureChannel', 'dragScopeTrigger',
   'finishCapture',
-  'removeAnalyzer', 'reorder', 'setAnalogLayout', 'setCompactRows', 'setDetailedLabels', 'setDeveloperTools',
+  'removeAnalyzer', 'reorder', 'setAnalogLayout', 'setAnalogNoiseFilter', 'setCompactRows',
+  'setDetailedLabels', 'setDeveloperTools',
   'setFitRows', 'setHideIdle', 'setQuickScroll', 'setWheelZooms', 'showIdleChannels', 'startCapture', 'updateAnalyzer',
 ].sort();
 const quietMethods = ['runDecode', 'discardDecodeState', 'renderPanels', 'relayout', 'retranslate'];

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { GAP_BIT, type GapSpan, type SampleStore } from '../data/types.js';
+import {
+  adcNoiseFilterActive, adcNoiseFilterMargin, applyAdcNoiseNotch,
+} from '../dsp/analogNoiseFilter.js';
 
 export const MEASURE_SCAN_SAMPLES = 65536;
 /**
@@ -25,11 +28,21 @@ export interface MeasureReadRequest {
   end: number;
   maxSamples?: number;
   chunkSamples?: number;
+  /**
+   * Apply the ADC module's clock-noise comb to the analyzed codes. The result's
+   * `codes` is then a Float64Array of fractional code-equivalent values; a short read or
+   * an unfilterable rate falls back to the raw Uint8Array and leaves `filtered` false.
+   */
+  noiseFilter?: boolean;
 }
 
+export type MeasureReadCodes = Uint8Array | Float64Array;
+
 export interface MeasureRead {
-  codes: Uint8Array;
+  codes: MeasureReadCodes;
   unknown: Uint8Array;
+  /** True when `codes` went through the clock-noise comb (fractional code equivalents). */
+  filtered: boolean;
   start: number;
   end: number;
   requestedStart: number;
@@ -83,6 +96,30 @@ function checkedBits(bits: readonly number[], channelCount: number): number[] {
   return [...bits];
 }
 
+/** Read the raw integer codes over an absolute [from, to) range of the store. */
+function readRawCodes(
+  store: SampleStore, bits: readonly number[], from: number, to: number, chunkSamples: number,
+): { codes: Uint8Array; unknown: Uint8Array } {
+  const count = Math.max(0, to - from);
+  const codes = new Uint8Array(count);
+  const unknown = new Uint8Array(count);
+  for (let base = 0; base < count; base += chunkSamples) {
+    const n = Math.min(chunkSamples, count - base);
+    const chunkStart = from + base;
+    for (let k = 0; k < bits.length; k++) {
+      const view = store.query(bits[k]!, chunkStart, chunkStart + n, n);
+      const low = view.low;
+      const packed = view.packed;
+      const weight = 1 << k;
+      for (let i = 0; i < n; i++) {
+        if (low[i] !== 0) codes[base + i]! += weight;
+        if ((packed[i]! & GAP_BIT) !== 0) unknown[base + i] = 1;
+      }
+    }
+  }
+  return { codes, unknown };
+}
+
 export function readMeasureSamples(
   store: SampleStore, bus: MeasureBus, request: MeasureReadRequest,
 ): MeasureRead {
@@ -104,22 +141,37 @@ export function readMeasureSamples(
   const analyzed = Math.min(availableSamples, limit);
   const end = start + analyzed;
 
-  const codes = new Uint8Array(analyzed);
-  const unknown = new Uint8Array(analyzed);
-
-  for (let base = 0; base < analyzed; base += chunkSamples) {
-    const n = Math.min(chunkSamples, analyzed - base);
-    const chunkStart = start + base;
-    for (let k = 0; k < bits.length; k++) {
-      const view = store.query(bits[k]!, chunkStart, chunkStart + n, n);
-      const low = view.low;
-      const packed = view.packed;
-      const weight = 1 << k;
-      for (let i = 0; i < n; i++) {
-        if (low[i] !== 0) codes[base + i]! += weight;
-        if ((packed[i]! & GAP_BIT) !== 0) unknown[base + i] = 1;
-      }
+  const filter = request.noiseFilter === true && analyzed > 0 &&
+    adcNoiseFilterActive(store.samplerate);
+  let codes: MeasureReadCodes;
+  let unknown: Uint8Array;
+  if (!filter) {
+    const raw = readRawCodes(store, bits, start, end, chunkSamples);
+    codes = raw.codes;
+    unknown = raw.unknown;
+  } else {
+    // Filter a padded range so this window's values match filtering the whole capture:
+    // the biquad's pole decay is shortened to below the converter resolution, and initial
+    // states at the padded edges cannot reach the requested range.
+    const margin = adcNoiseFilterMargin(store.samplerate);
+    const paddedStart = Math.max(0, start - margin);
+    const paddedEnd = Math.min(length, end + margin);
+    const raw = readRawCodes(store, bits, paddedStart, paddedEnd, chunkSamples);
+    const values = new Float64Array(raw.codes.length);
+    for (let i = 0; i < values.length; i++) {
+      values[i] = raw.unknown[i] !== 0 ? Number.NaN : raw.codes[i]!;
     }
+    // Unknown spans reset the filter: filter each contiguous known run on its own.
+    for (let i = 0; i < values.length;) {
+      if (raw.unknown[i] !== 0) { i += 1; continue; }
+      let j = i + 1;
+      while (j < values.length && raw.unknown[j] === 0) j += 1;
+      applyAdcNoiseNotch(values.subarray(i, j), store.samplerate);
+      i = j;
+    }
+    const offset = start - paddedStart;
+    codes = values.slice(offset, offset + analyzed);
+    unknown = raw.unknown.slice(offset, offset + analyzed);
   }
 
   let unknownSamples = 0;
@@ -137,6 +189,7 @@ export function readMeasureSamples(
   return {
     codes,
     unknown,
+    filtered: filter,
     start,
     end,
     requestedStart,

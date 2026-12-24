@@ -30,6 +30,8 @@ export interface CursorVoltagePoint {
 export interface CursorVoltageRequest {
   sample: number | null;
   previousWave: boolean;
+  /** Read through the ADC clock-noise comb (fractional code-equivalent volts). */
+  noiseFilter?: boolean;
 }
 
 export const CURSOR_VOLTS_PLACEHOLDER = '--';
@@ -60,6 +62,7 @@ export function projectCursorVoltages(
     }
     const read = readMeasureSamples(store, source, {
       start: request.sample, end: request.sample + 1,
+      ...(request.noiseFilter === true ? { noiseFilter: true } : {}),
     });
     if (read.analyzed !== 1) {
       points.push({ ...base, code: null, volts: null, status: 'outside' });
@@ -106,6 +109,7 @@ export class CursorVoltageProjection {
   ): readonly CursorVoltagePoint[] {
     const key = [
       request.sample ?? 'none', request.previousWave ? 1 : 0,
+      request.noiseFilter === true ? 1 : 0,
       store?.length ?? -1, store?.droppedSamples ?? -1,
       store === null ? '' : store.gaps().map((gap) => `${gap.startSample}-${gap.endSample}`).join(','),
       ...sources.map((source) =>

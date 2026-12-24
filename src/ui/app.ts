@@ -64,7 +64,7 @@ import { BusPanel, cloneBusConfig, defaultBusConfig, type BusPanelView } from '.
 import { DecodeResultsPanel } from './decodeResultsPanel.js';
 import {
   analogDisplayHeight, analogFrame, analogFrameRange, applyBusBitOrder, beginAnalogFrameBudget, busColor, busLabel, busSummary,
-  busValueAt, busYRange, endAnalogFrameBudget, type AnalogFrame,
+  busValueAtFiltered, busYRange, endAnalogFrameBudget, type AnalogFrame,
   snapAnalogHeight, type BusViewConfig, type BusViewState,
 } from './busView.js';
 import { layoutBubbles, type AnnotationSpan, type Bubble } from './annotationLayout.js';
@@ -607,6 +607,8 @@ export class App {
   private axisChipOffset = 0;
   /** Shows the raw USB register console in Capture > Advanced; persisted, off by default. */
   private developerTools = false;
+  /** Host-side ADC clock-noise comb on analog groups; persisted, off by default. */
+  private analogNoiseFilter = false;
   private lastWorkspaceSnapshot: string | null = null;
   private resetting = false;
   private pendingToolbarViewport: { start: number; end: number; follow: boolean } | null = null;
@@ -904,6 +906,7 @@ export class App {
       this.quickScroll = workspace.quickScroll !== false;
       this.analogLayout = workspace.analogLayout === 'merged' ? 'merged' : 'stacked';
       this.developerTools = workspace.developerTools === true;
+      this.analogNoiseFilter = workspace.analogNoiseFilter === true;
       this.channels = (workspace.channels ?? defaultChannels(16)).map((channel, index) => ({ ...channel, index }));
       this.order = workspace.order ?? this.channels.map((channel) => channel.index);
       this.busViews = (workspace.busViews ?? []).map((config, id) => ({
@@ -1399,6 +1402,7 @@ export class App {
       hysteresis: qualification.analogHysteresis,
       artifactWindow: qualification.analogArtifactSamples,
       samplerate,
+      filtered: this.analogNoiseFilter,
     });
   }
 
@@ -1613,6 +1617,7 @@ export class App {
         level: scan.level,
         hysteresis: scan.hysteresis,
         window: scan.window,
+        filtered: this.analogNoiseFilter,
       });
       let cache = this.measurementCache.get(source.start);
       if (cache === undefined || cache.store !== store || cache.key !== key) {
@@ -1621,6 +1626,7 @@ export class App {
           bus: { bits: bus.spec.bits, group: source.group, gain: source.gain },
           window: { start, end },
           scan,
+          noiseFilter: this.analogNoiseFilter,
         });
         cache = { store, key, read: run.read, scan: run.scan };
         this.measurementCache.set(source.start, cache);
@@ -1680,6 +1686,7 @@ export class App {
           level: analogTriggerCode(trigger.kind, trigger.volts, source.gain),
           hysteresis: qualification.analogHysteresis,
           window: qualification.analogArtifactSamples,
+          fractional: this.analogNoiseFilter,
         },
       });
     }
@@ -1699,6 +1706,7 @@ export class App {
         hysteresis: entry.scan.hysteresis,
         window: entry.scan.window,
       })),
+      filtered: this.analogNoiseFilter,
     });
     let entry = this.measurementCapture;
     if (jobSources.length === 0) {
@@ -1769,6 +1777,7 @@ export class App {
       entry.job.step((source, from, to) => {
         const read = readMeasureSamples(store, source.bus, {
           start: from, end: to, maxSamples: to - from,
+          noiseFilter: this.analogNoiseFilter,
         });
         return { codes: read.codes, unknown: read.unknown };
       }, MEASURE_CAPTURE_BUDGET_MS);
@@ -1913,7 +1922,7 @@ export class App {
   ): string {
     return [
       store.length, store.droppedSamples, store.samplerate, source.start, source.gain,
-      start, end, config.window,
+      start, end, config.window, this.analogNoiseFilter ? 'filtered' : 'raw',
     ].join('|');
   }
 
@@ -1947,7 +1956,7 @@ export class App {
     }
     const read = readMeasureSamples(store, {
       bits: bus.spec.bits, group: source.group, gain: source.gain,
-    }, { start, end });
+    }, { start, end, noiseFilter: this.analogNoiseFilter });
     const analysis = analyzeFft({
       source,
       codes: read.codes,
@@ -2014,6 +2023,7 @@ export class App {
     const key = [
       store.length, store.droppedSamples, store.samplerate,
       sourceX.start, sourceX.gain, sourceY.start, sourceY.gain, start, end,
+      this.analogNoiseFilter ? 'filtered' : 'raw',
     ].join('|');
     const cache = this.xyCache;
     const settled = cache !== null && cache.store === store && cache.key === key;
@@ -2025,10 +2035,10 @@ export class App {
     } else {
       const readX = readMeasureSamples(store, {
         bits: busX.spec.bits, group: sourceX.group, gain: sourceX.gain,
-      }, { start, end, maxSamples: XY_MAX_ANALYZED });
+      }, { start, end, maxSamples: XY_MAX_ANALYZED, noiseFilter: this.analogNoiseFilter });
       const readY = readMeasureSamples(store, {
         bits: busY.spec.bits, group: sourceY.group, gain: sourceY.gain,
-      }, { start, end, maxSamples: XY_MAX_ANALYZED });
+      }, { start, end, maxSamples: XY_MAX_ANALYZED, noiseFilter: this.analogNoiseFilter });
       plan = planXy({
         sourceX: sourceX.start,
         sourceY: sourceY.start,
@@ -3161,7 +3171,8 @@ export class App {
     const store = this.store;
     const valid = store.length > 0 && validateBusSpec(bus.spec, store.channelCount).length === 0;
     const range = valid
-      ? analogFrameRange(analogFrame(store, bus, view.start, view.end, view.widthPx, this.running))
+      ? analogFrameRange(analogFrame(store, bus, view.start, view.end, view.widthPx, this.running,
+        this.analogNoiseFilter))
       : null;
     const gain = analogGainOf(bus);
     const fullScaleV = bus.fullScaleV ?? analogSpan(gain).fullScaleV;
@@ -3407,7 +3418,7 @@ export class App {
     const view = this.stack.view;
     const valid = store.length > 0 && validateBusSpec(bv.spec, store.channelCount).length === 0;
     const frame: AnalogFrame = valid
-      ? analogFrame(store, bv, view.start, view.end, view.widthPx, this.running)
+      ? analogFrame(store, bv, view.start, view.end, view.widthPx, this.running, this.analogNoiseFilter)
       : { kind: 'empty', reason: 'no-capture' };
     const analogBank = bv.analogGroup !== undefined;
     const range = busYRange(bv);
@@ -3797,7 +3808,8 @@ export class App {
     }
     const points = this.analogVoltages.project(
       this.captureStore.length > 0 ? this.captureStore : null, inputs,
-      { sample: cursor?.marker.sample ?? null, previousWave: this.repeatShowingFront });
+      { sample: cursor?.marker.sample ?? null, previousWave: this.repeatShowingFront,
+        noiseFilter: this.analogNoiseFilter });
     return new Map(points.map((point) => [point.busId, point]));
   }
 
@@ -3865,6 +3877,20 @@ export class App {
     this.analogLayout = layout;
     this.persistWorkspace();
     this.relayout();
+    this.renderPanels();
+    this.dirty = true;
+  }
+
+  /**
+   * The ADC clock noise filter: post-processing on the analog group's reconstructed
+   * codes, like a gain declaration it changes no device state and no captured data. The
+   * analysis caches and the capture measurement job carry the flag in their keys, so the
+   * next frame recomputes every filtered view.
+   */
+  private setAnalogNoiseFilter(enabled: boolean): void {
+    if (this.analogNoiseFilter === enabled) return;
+    this.analogNoiseFilter = enabled;
+    this.persistWorkspace();
     this.renderPanels();
     this.dirty = true;
   }
@@ -3968,7 +3994,8 @@ export class App {
     const gain = analogGainOf(bus);
     const read = readMeasureSamples(
       store, { bits: bus.spec.bits, group, gain },
-      { start: plan.start, end: plan.end, maxSamples: MAX_REFERENCE_SAMPLES });
+      { start: plan.start, end: plan.end, maxSamples: MAX_REFERENCE_SAMPLES,
+        ...(this.analogNoiseFilter && bus.analogGroup !== undefined ? { noiseFilter: true } : {}) });
     if (read.analyzed === 0) {
       this.setFileNotice({ key: REFERENCE_SAVE_REFUSALS.empty });
       return;
@@ -5641,12 +5668,13 @@ export class App {
       const bv = this.busViews[box.spec.bus ?? -1];
       const s = Math.round(this.toSample(cssX));
       if (bv && s >= 0 && s < store.length && validateBusSpec(bv.spec, store.channelCount).length === 0) {
-        const v = busValueAt(store, bv.spec, s);
+        const v = busValueAtFiltered(store, bv, s, this.analogNoiseFilter);
         const raw = Number.isNaN(v) ? t('bus.unknown') : busLabel(bv, v);
+        const codeText = Number.isInteger(v) ? String(v) : v.toPrecision(4);
         this.hover = {
           pointerX: cssX, rowTop: box.top, rowBand: box.band, color: bv.color,
           widthX0: null, widthX1: null, periodX0: null, periodX1: null,
-          lines: [`${bv.name} = ${raw}`, ...(bv.fullScaleV !== null && !Number.isNaN(v) ? [`${t('bus.code')} ${v}`] : [])],
+          lines: [`${bv.name} = ${raw}`, ...(bv.fullScaleV !== null && !Number.isNaN(v) ? [`${t('bus.code')} ${codeText}`] : [])],
         };
       }
       this.dirty = true;
@@ -6578,6 +6606,7 @@ export class App {
       developerTools: this.developerTools,
       compactRows: this.compactRows,
       hideIdleChannels: this.hideIdleChannels,
+      analogNoiseFilter: this.analogNoiseFilter,
       fitRows: this.fitRows,
       quickScroll: this.quickScroll,
       analogLayout: this.analogLayout,
@@ -6701,6 +6730,7 @@ export class App {
         onToggleAnalog: (start) => this.toggleAnalog(start),
         onAnalogGain: (start, gain) => this.configureAnalogGain(start, gain),
         onAnalogGainConfirmed: (start, gain) => this.confirmAnalogGain(start, gain),
+        onAnalogNoiseFilter: (enabled) => this.setAnalogNoiseFilter(enabled),
         onChannelWidth: (n) => this.setChannelWidth(n),
         onUsbControl: (command) => this.usbControl(command),
         onTemperatureOpen: (open) => this.setTemperatureOpen(open),
@@ -7001,6 +7031,7 @@ export class App {
         .map((bus) => bus.analogGroup! * CHANNEL_BANK_SIZE)),
       rateChange: this.rateChange,
       savePercent: this.savePercent,
+      analogNoiseFilter: this.analogNoiseFilter,
       analogGroups: this.analogGroups(),
       softwareTestAvailable: this.deviceHasAnalogModule(),
       softwareTestOffered: this.deviceHasAnalogModule() ||
@@ -9854,6 +9885,8 @@ export class App {
       this.addBus({ ...defaultBusConfig(this.displayChannelCount(), this.settings.testMode), ...cfg }),
     removeBus: (id: string) => this.removeBus(id),
     setAnalogLayout: (layout: AnalogLayout) => this.setAnalogLayout(layout),
+    setAnalogNoiseFilter: (enabled: boolean) => this.setAnalogNoiseFilter(enabled),
+    getAnalogNoiseFilter: () => this.analogNoiseFilter,
     focusAnalog: (busId: string) => this.setAnalogFocus(busId),
     buses: () => this.busViews.map((b) => ({
       id: b.id, name: b.name, color: b.color, summary: busSummary(b.spec), hideSources: b.hideSources,

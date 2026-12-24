@@ -24,6 +24,7 @@ import {
 } from '../data/busValue.js';
 import type { GapSpan, SampleStore } from '../data/types.js';
 import { SMOOTH_POINTS_MAX_SPP } from './analogGeometry.js';
+import { readMeasureSamples } from './measureSamples.js';
 
 export type BusDrawStyle = 'line' | 'step';
 
@@ -149,6 +150,12 @@ const EXACT_COLUMN_CHUNK = 1 << 16;
  * device pixel or less.
  */
 const EXACT_COLUMN_WINDOW = 1 << 20;
+/**
+ * Largest window the filtered analog frame reads exactly. Above this the raw envelope is
+ * drawn instead: the notch is about 500 kHz wide and its time-domain change is far below a
+ * converter code, while filtering millions of samples per redraw would stall a frame.
+ */
+export const ANALOG_FILTER_FRAME_WINDOW = 1 << 20;
 
 /**
  * Sample positions one coarse frame may spend on provisional columns, per bus. The
@@ -289,9 +296,13 @@ export function busSummary(spec: BusSpec): string {
 /**
  * What to draw for one bus over [start, end) on `widthPx` device pixels. `live` means the
  * store is still growing; the pyramid then covers only what the builder has reached.
+ *
+ * `noiseFilter` applies the ADC clock-noise comb to an analog group's samples before
+ * they become points or per-column envelopes. Ordinary buses ignore it.
  */
 export function analogFrame(
   store: SampleStore, bv: BusViewState, start: number, end: number, widthPx: number, live: boolean,
+  noiseFilter = false,
 ): AnalogFrame {
   if (store.length === 0 || widthPx <= 0 || !(end > start)) return { kind: 'empty', reason: 'no-capture' };
   // A fixed historical window must survive unrelated appends. `visibleEnd` changes only
@@ -300,15 +311,62 @@ export function analogFrame(
   // frontier is part of the key: the provisional/live envelope must follow the fill.
   const visibleEnd = Math.min(store.length, Math.ceil(end));
   const frontier = (store as SampleStore & { frontier?: number }).frontier;
+  const filtered = noiseFilter && bv.analogGroup !== undefined;
   // The exact paths never read the pyramid, so its build frontier stays out of their key:
   // a builder advancing in the background must not re-stream a fixed window every frame.
   const key = [visibleEnd, store.droppedSamples, start, end, widthPx,
     readsExactly(store, start, end, widthPx) ? 'exact' : bv.builder?.pyramid.doneUpTo ?? -1, live,
-    frontier === undefined ? '' : frontier].join(':');
+    frontier === undefined ? '' : frontier,
+    filtered ? `nf:${store.samplerate}` : ''].join(':');
   if (bv.cache?.key === key) return bv.cache.frame;
-  const frame = compute(store, bv, start, end, widthPx, live);
+  const frame = (filtered ? filteredAnalogFrame(store, bv, start, end, widthPx) : null)
+    ?? compute(store, bv, start, end, widthPx, live);
   bv.cache = { key, frame };
   return frame;
+}
+
+/**
+ * The exact frame of a filtered analog group: points while the samples are sparse, the
+ * min/max of each pixel column once several samples land in one. Returns null above
+ * `ANALOG_FILTER_FRAME_WINDOW` so the caller can fall back to the raw envelope.
+ */
+function filteredAnalogFrame(
+  store: SampleStore, bv: BusViewState, start: number, end: number, widthPx: number,
+): AnalogFrame | null {
+  const s = Math.max(0, Math.floor(start));
+  const e = Math.min(store.length, Math.ceil(end));
+  if (!(e > s) || e - s > ANALOG_FILTER_FRAME_WINDOW) return null;
+  const read = readMeasureSamples(store, {
+    bits: bv.spec.bits, group: bv.analogGroup ?? 0, gain: 1,
+  }, { start: s, end: e, maxSamples: e - s, noiseFilter: true });
+  const count = read.analyzed;
+  if (count === 0) return null;
+  const values = new Float64Array(count);
+  for (let i = 0; i < count; i++) {
+    values[i] = read.unknown[i] !== 0 ? Number.NaN : read.codes[i]!;
+  }
+  const span = end - start;
+  const spp = span / widthPx;
+  const xOf = (sample: number): number => ((sample - start) / span) * widthPx;
+  if (spp < SMOOTH_POINTS_MAX_SPP || count <= widthPx / 2) {
+    const xs = new Float64Array(count);
+    const vs = new Float64Array(count);
+    for (let i = 0; i < count; i++) {
+      xs[i] = xOf(s + i);
+      vs[i] = values[i]!;
+    }
+    return { kind: 'points', x: xs, v: vs, count };
+  }
+  const min = new Float64Array(widthPx).fill(Number.NaN);
+  const max = new Float64Array(widthPx).fill(Number.NaN);
+  for (let i = 0; i < count; i++) {
+    const v = values[i]!;
+    if (Number.isNaN(v)) continue;
+    const column = Math.max(0, Math.min(widthPx - 1, Math.floor(xOf(s + i))));
+    if (!(v >= min[column]!)) min[column] = v;
+    if (!(v <= max[column]!)) max[column] = v;
+  }
+  return { kind: 'columns', min, max };
 }
 
 /**
@@ -568,4 +626,20 @@ export function busValueAt(store: SampleStore, spec: BusSpec, sample: number): n
   if (sample < 0 || sample >= store.length) return Number.NaN;
   const st = busSteps(store, spec, sample, sample + 1, { carry: latchedBefore(store, spec, sample) });
   return st.count ? st.val[st.count - 1]! : Number.NaN;
+}
+
+/**
+ * The hover value at one sample of an analog group, reading through the clock-noise comb
+ * when it is on. Non-analog buses and the off state keep `busValueAt`'s exact path.
+ */
+export function busValueAtFiltered(
+  store: SampleStore, bv: BusViewState, sample: number, noiseFilter: boolean,
+): number {
+  if (!noiseFilter || bv.analogGroup === undefined) return busValueAt(store, bv.spec, sample);
+  if (!Number.isInteger(sample) || sample < 0 || sample >= store.length) return Number.NaN;
+  const read = readMeasureSamples(store, {
+    bits: bv.spec.bits, group: bv.analogGroup, gain: 1,
+  }, { start: sample, end: sample + 1, noiseFilter: true });
+  const value = read.analyzed === 1 && read.unknown[0] === 0 ? read.codes[0]! : Number.NaN;
+  return Number.isFinite(value) ? value : Number.NaN;
 }

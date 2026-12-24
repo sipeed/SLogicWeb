@@ -39,7 +39,7 @@ function check(name: string, pass: boolean, detail: string): void {
 }
 const near = (a: number, b: number, eps = 1e-9): boolean => Math.abs(a - b) <= eps;
 
-const GAINS = [1, 2, 3, 5, 10, 0.1, 2.5, 100];
+const GAINS = [1, 2, 4, 8, 3, 5, 10, 0.1, 2.5, 100];
 /** The profile's 1x step, restated here only to check the derivation. */
 const LSB = 137.2549 / 1000;
 
@@ -97,6 +97,20 @@ for (const gain of GAINS) {
     ANALOG_GAIN_PRESETS.join(',') === fromProfile && fromProfile === '1,2,4,8' &&
       formatAnalogGain(3) === '×3' && formatAnalogGain(0.5) === '×0.5',
     `presets=${ANALOG_GAIN_PRESETS.join(',')}, profile=${fromProfile}`);
+}
+
+{
+  // The official module's four switch settings, 16/8/4/2 V, are gains 1/2/4/8; each
+  // step halves the nominal range and the calibrated mV/code. These are the four
+  // settings the UI offers as ±16 V / ±8 V / ±4 V / ±2 V.
+  const presets = ANALOG_GAIN_PRESETS;
+  const ranges = presets.map((gain) => analogHalfRangeV(gain));
+  const steps = presets.map((gain) => Number((analogVoltsPerCode(gain) * 1000).toPrecision(4)));
+  check('the ADC module switch settings 16/8/4/2 V map to gains 1/2/4/8 with 137.3/68.63/34.31/17.16 mV per code',
+    presets.join(',') === '1,2,4,8' && ranges.join(',') === '16,8,4,2' &&
+      steps.join(',') === '137.3,68.63,34.31,17.16' &&
+      presets.every((gain) => analogVoltsFromCode(128, gain) === 0 && analogCodeFromVolts(0, gain) === 128),
+    `presets=${presets.join(',')}, ranges=${ranges.join(',')}, steps=${steps.join(',')}`);
 }
 
 {
@@ -189,7 +203,7 @@ for (const gain of GAINS) {
 // ---- V/div and ruler -----------------------------------------------------------
 
 {
-  const want: Record<string, number> = { 1: 10, 2: 5, 3: 5, 5: 2, 10: 1, 0.1: 100, 100: 0.1, 2.5: 5 };
+  const want: Record<string, number> = { 1: 10, 2: 5, 4: 2, 8: 1, 3: 5, 5: 2, 10: 1, 0.1: 100, 100: 0.1, 2.5: 5 };
   const lists: string[] = [];
   let ok = true;
   for (const gain of GAINS) {

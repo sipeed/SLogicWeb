@@ -21,14 +21,16 @@ function fakeHost() {
   let nextId = 1;
   const scheduled: Scheduled[] = [];
   const cleared: number[] = [];
-  const host: RepeatTimerHost = {
-    set: (run, milliseconds) => {
+  // The fake timer ids are plain numbers; cast once here so the test stays independent
+  // of whether the ambient setTimeout type is the DOM number or Node's Timeout handle.
+  const host = {
+    set: (run: () => void, milliseconds: number): number => {
       const id = nextId++;
       scheduled.push({ id, milliseconds, run });
       return id;
     },
-    clear: (id) => { cleared.push(id); },
-  };
+    clear: (id: number) => { cleared.push(id); },
+  } as unknown as RepeatTimerHost;
   const fire = (id: number): void => {
     const item = scheduled.find((candidate) => candidate.id === id);
     if (!item) throw new Error(`unknown fake timer ${id}`);

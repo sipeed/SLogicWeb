@@ -93,6 +93,8 @@ export interface CapturePanelCallbacks {
   onAnalogGain(start: number, gain: number): void;
   /** The user picked the module's switch range in the first-enable confirmation. */
   onAnalogGainConfirmed(start: number, gain: number): void;
+  /** Toggle the host-side ADC clock-noise comb on every analog group. */
+  onAnalogNoiseFilter(enabled: boolean): void;
   onChannelWidth(channels: number): void;
   onUsbControl(command: string): Promise<string>;
   /** The Advanced section opened or closed; the App owns the poll timer. */
@@ -205,6 +207,8 @@ export interface CapturePanelView {
   analogLevelClamped?: { start: number; from: number; to: number } | null;
   /** Analog banks whose physical switch range the user has not confirmed this session. */
   analogGainPrompts?: ReadonlySet<number>;
+  /** Whether the host-side ADC clock-noise comb is on for analog groups. */
+  analogNoiseFilter?: boolean;
   /** Analog groups (A0–A3) the current device and width expose; 0 disables the buttons. */
   analogGroups: number;
   /** A connected board carries the ADC module, so the software test can be armed. */
@@ -1073,6 +1077,10 @@ export class CapturePanel {
       clockNote.dataset.analogClockNote = '';
       clockNote.textContent = t('capturePanel.analogClockNote');
       chSec.body.appendChild(clockNote);
+      chSec.body.appendChild(analogNoiseFilterRow({
+        enabled: v.analogNoiseFilter === true,
+        onChange: (enabled) => this.cb.onAnalogNoiseFilter(enabled),
+      }));
       // The analog group is read as the ADC module's digital output bus, so the same
       // threshold that decodes every other input decodes the samples. When the current
       // choice is not the official module's 3 V level, say which one is, instead of
@@ -2095,6 +2103,32 @@ export function analogInputHint(start: number, total: number, gain = ANALOG_GAIN
     span: `±${formatVoltsNumber(analogHalfRangeV(gain))} V`,
     bits: ADC_RESOLUTION_BITS,
   });
+}
+
+export interface AnalogNoiseFilterRowOptions {
+  enabled: boolean;
+  onChange(enabled: boolean): void;
+}
+
+/**
+ * The ADC clock noise filter switch. Host-side analysis only: the checkbox changes how
+ * analog codes are read and never sends anything to the device.
+ */
+export function analogNoiseFilterRow(o: AnalogNoiseFilterRowOptions): HTMLDivElement {
+  const row = div('help-row analog-noise-filter');
+  row.dataset.analogNoiseFilterRow = '';
+  const label = document.createElement('label');
+  label.className = 'analog-noise-filter-label';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.dataset.analogNoiseFilter = '';
+  input.checked = o.enabled;
+  input.addEventListener('change', () => o.onChange(input.checked));
+  const text = document.createElement('span');
+  text.textContent = t('capturePanel.analogNoiseFilter');
+  label.append(input, text);
+  row.append(label, helpTip(t('capturePanel.analogNoiseFilterHelp')));
+  return row;
 }
 
 export interface AnalogGainCellOptions {
