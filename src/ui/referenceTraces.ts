@@ -15,7 +15,8 @@ export interface ReferenceTrace {
   readonly gain: number;
   readonly zeroCode: number;
   readonly voltsPerCode: number;
-  readonly codes: Uint8Array;
+  /** Raw codes, or Float32 code-equivalents when the clock-noise comb was active. */
+  readonly codes: ReferenceCodes;
   readonly unknown: Uint8Array;
   readonly color: string;
   readonly label: string;
@@ -31,11 +32,14 @@ export interface ReferenceTraceInput {
   gain: number;
   zeroCode: number;
   voltsPerCode: number;
-  codes: Uint8Array;
+  codes: ArrayLike<number>;
   unknown: Uint8Array;
   color: string;
   label: string;
 }
+
+/** Raw integer codes, or fractional code-equivalents from a filtered analog waveform. */
+export type ReferenceCodes = Uint8Array | Float32Array;
 
 export type ReferenceSaveRefusal = 'empty' | 'too-wide' | 'outside';
 
@@ -138,6 +142,22 @@ function copied(name: string, data: Uint8Array): Uint8Array {
   return Uint8Array.from(data);
 }
 
+/**
+ * Copy the snapshot's codes without aliasing the reader's buffer. Raw codes stay a
+ * Uint8Array; filtered (fractional) values take a Float32Array of their own.
+ */
+function copiedCodes(data: ArrayLike<number>): ReferenceCodes {
+  if (data instanceof Uint8Array) return Uint8Array.from(data);
+  if (data instanceof Float32Array) return Float32Array.from(data);
+  if (data instanceof Float64Array) return Float32Array.from(data);
+  for (let i = 0; i < data.length; i++) {
+    if (!Number.isFinite(data[i]!)) {
+      throw new RangeError(`codes[${i}] must be finite, got ${String(data[i])}`);
+    }
+  }
+  return Float32Array.from(data as ArrayLike<number>);
+}
+
 export function planReferenceSave(input: ReferenceSaveInput): ReferenceSavePlan {
   const start = integer('start', input.start);
   const end = integer('end', input.end);
@@ -168,7 +188,7 @@ export function referenceTrace(input: ReferenceTraceInput): ReferenceTrace {
     throw new RangeError(
       `a reference snapshot holds at most ${MAX_REFERENCE_SAMPLES} samples, got ${input.codes.length}`);
   }
-  const codes = copied('codes', input.codes);
+  const codes = copiedCodes(input.codes);
   const unknown = copied('unknown', input.unknown);
   return {
     id: nonNegativeInteger('id', input.id),
@@ -363,10 +383,20 @@ export function referenceGaps(trace: ReferenceTrace): ReferenceSpan[] {
   return spans;
 }
 
-function contentHash(codes: Uint8Array, unknown: Uint8Array): string {
+function contentHash(codes: ArrayLike<number>, unknown: Uint8Array): string {
   let hash = 0x811c9dc5;
+  const bits = new Float64Array(1);
+  const words = new Uint32Array(bits.buffer);
   for (let i = 0; i < codes.length; i++) {
-    hash = Math.imul(hash ^ codes[i]!, 0x01000193);
+    // Fractional codes cannot be XORed directly: fold their float bits into the hash.
+    const value = codes[i]!;
+    if (Number.isInteger(value) && value >= 0 && value <= 255) {
+      hash = Math.imul(hash ^ value, 0x01000193);
+    } else {
+      bits[0] = value;
+      hash = Math.imul(hash ^ words[0]!, 0x01000193);
+      hash = Math.imul(hash ^ words[1]!, 0x01000193);
+    }
   }
   for (let i = 0; i < unknown.length; i++) {
     hash = Math.imul(hash ^ (unknown[i] === 0 ? 0 : 1), 0x01000193);

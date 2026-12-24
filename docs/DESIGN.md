@@ -264,6 +264,19 @@ Analog channels are not bus rows. Each analog signal has a row with:
   shows the readback (`on · active`, `on · no activity`, `off`, or `always on` for a
   pre-gate image); there is no second switch. An analog capture whose clock could not be
   enabled is refused instead of recording flat codes.
+- **The ADC clock noise filter is a per-session view/analysis option.** The Acquire
+  panel's analog section carries one `ADC clock noise filter` checkbox (default off,
+  persisted). It applies a zero-phase comb of 500 kHz notches (Q 100 at the 50 MHz line)
+  at every multiple of 50 MHz -- the 50 MHz spur and the 100 MHz clock's harmonics --
+  folded into 0..Nyquist for the actual sample rate: every 50 MHz from 50 to 400 MHz at
+  800 MS/s, 50/100/150/200 at 400 MS/s, 50/100 at 200 MS/s, 50 at 100 MS/s and every
+  10 MHz from 10 to 80 at 160 MS/s. It filters the reconstructed analog codes for every analog
+  group: the trace, hover/cursor readings, measurement rows and FFT/XY read the filtered
+  fractional codes, while the captured bytes, device/software triggers, raw exports and
+  saved files stay unfiltered. The windowed readers pad by the filter's pole decay so a
+  partial window matches the full capture. The trace envelope above 2^20 visible samples
+  falls back to the raw envelope (the comb's time-domain change is far below one
+  converter code), keeping a zoomed-out redraw bounded.
 - An overload badge (amber/red, with text) appears when the ADC clips; it never auto-ranges
   silently. Autoset may choose a new range once, with the change shown. The row's own
   vertical autoset (`A` on the focused ruler, or the ruler's context menu, which also

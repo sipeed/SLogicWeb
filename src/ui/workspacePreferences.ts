@@ -83,6 +83,8 @@ export interface WorkspaceSnapshotV1 {
   compactRows?: boolean;
   /** "Hide idle channels": rows with no edge in the capture are hidden; absent means off. */
   hideIdleChannels?: boolean;
+  /** Host-side ADC clock-noise comb on analog groups; absent means off. */
+  analogNoiseFilter?: boolean;
   fitRows?: boolean;
   quickScroll?: boolean;
   analogLayout?: AnalogLayout;
@@ -457,6 +459,7 @@ export function parseWorkspaceSnapshot(
     ...(parsed.developerTools === true ? { developerTools: true } : {}),
     ...(parsed.compactRows === true ? { compactRows: true } : {}),
     ...(parsed.hideIdleChannels === true ? { hideIdleChannels: true } : {}),
+    ...(parsed.analogNoiseFilter === true ? { analogNoiseFilter: true } : {}),
     ...(parsed.fitRows === false ? { fitRows: false } : {}),
     ...(parsed.quickScroll === false ? { quickScroll: false } : {}),
     ...(analogLayoutOf(parsed.analogLayout) === 'merged' ? { analogLayout: 'merged' as const } : {}),
@@ -498,6 +501,7 @@ export function serializeWorkspaceSnapshot(snapshot: WorkspaceSnapshotV1): strin
   if (snapshot.developerTools === true) serialized.developerTools = true;
   if (snapshot.compactRows === true) serialized.compactRows = true;
   if (snapshot.hideIdleChannels === true) serialized.hideIdleChannels = true;
+  if (snapshot.analogNoiseFilter === true) serialized.analogNoiseFilter = true;
   if (snapshot.fitRows === false) serialized.fitRows = false;
   if (snapshot.quickScroll === false) serialized.quickScroll = false;
   if (snapshot.analogLayout === 'merged') serialized.analogLayout = 'merged';

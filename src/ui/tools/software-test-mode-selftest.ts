@@ -221,8 +221,11 @@ for (const rate of RATES) {
   const wideStore = stores.get(rate)!;
   const wideA0 = readBank(wideStore, A0_BITS, 0).codes;
   const wideA1 = readBank(wideStore, A1_BITS, 1).codes;
-  const sameCodes = (a: Uint8Array, b: Uint8Array, offset: number): boolean =>
-    a.length === b.length - offset && a.every((code, index) => code === b[index + offset]);
+  const sameCodes = (a: ArrayLike<number>, b: ArrayLike<number>, offset: number): boolean => {
+    if (a.length !== b.length - offset) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i + offset]) return false;
+    return true;
+  };
   const rows: string[] = [];
   for (const channels of [8, 16] as const) {
     const store = createSampleStore(channels, rate);

@@ -586,7 +586,9 @@ type TriggerBudget =
     AM waves trigger on their real crossings, and the multitone triggers on the configured
     slope at every reachable level and never at 200 or 230 (an OR-only shape fired 18280
     times on Rising 200 over 20 ms of it). h and the 500 ns window are constants beside
-    the ADC scale data; displayed and saved samples are not filtered.
+    the ADC scale data; trigger qualification itself modifies no displayed or saved
+    sample. The optional clock noise filter below is a separate analysis/display
+    filter, never part of trigger qualification or a saved file.
 - **Analog triggers sweep in Auto, digital ones in Normal.** A digital condition waits as
   long as the mode allows (Single waits indefinitely; Repeat misses a sweep and retries at
   the next interval). An analog condition behaves like a scope's Auto sweep: if no
@@ -830,6 +832,23 @@ Key transitions (the full table is generated in one pure module):
   never a fixed group table; codes are rebuilt from that group's own `spec.bits`. No
   analog-first-class store or acquisition change is involved: the source stays the
   eight-bit bank group the device already captures.
+- **The ADC clock noise filter is host-side post-processing, not acquisition.** One
+  persisted workspace preference (`analogNoiseFilter`, off by default) switches a
+  zero-phase comb of 500 kHz notches on for analog groups: every multiple of 50 MHz
+  (the 50 MHz spur and the 100 MHz clock's harmonics), folded into 0..Nyquist for the
+  store's sample rate (`50..400` every 50 MHz at 800 MS/s; `50/100/150/200` at 400;
+  `50/100` at 200; `50` at 100; `10..80` every 10 MHz at 160). Every notch has the same
+  absolute width (Q 100 at 50 MHz, Q = f / 500 kHz), because the measured close
+  sidebands keep the same offsets around every line. `readMeasureSamples`
+  applies the comb to fractional code-equivalent values with a padded window (or a reset
+  at a gap), so the trace/hover/cursor, measurement rows, FFT/XY and reference captures
+  see the same filtered waveform; the raw store, triggers, raw exports and saved files
+  keep the original bytes. Fractional codes enter the measurement scan through its
+  explicit `fractional` mode (hysteresis retained, raw-bus transition-glitch
+  classification skipped), and every analysis/capture cache key carries the filter state
+  so toggling it recomputes rather than reuses a stale result. Above
+  `ANALOG_FILTER_FRAME_WINDOW` visible samples the trace uses the raw envelope (the
+  comb's time-domain change is below a converter code), bounding a zoomed-out redraw.
 
 ## 6. Panels and view models
 

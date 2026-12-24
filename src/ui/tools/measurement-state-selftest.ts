@@ -491,12 +491,13 @@ function resultFor(
     { ...input, level: 129 },
     { ...input, hysteresis: 5 },
     { ...input, window: 51 },
+    { ...input, filtered: true },
   ];
   const keys = variants.map((variant) => measurementCacheKey(variant));
   check('equal inputs share one cache key and every listed field changes it',
     measurementCacheKey({ ...input }) === key && measurementCacheKey(input) === key &&
       keys.every((other) => other !== key) && new Set(keys).size === variants.length &&
-      variants.length === 12,
+      variants.length === 13,
     `variants=${variants.length}, distinct=${new Set(keys).size}, key=${key}`);
   const growing = measurementCacheKey({ ...input, storeLength: 2000 });
   const shrunk = measurementCacheKey({ ...input, storeLength: 1000, windowEnd: 2000 });

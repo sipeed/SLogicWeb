@@ -799,6 +799,9 @@ export const en = {
   'capturePanel.adcClockError': 'The ADC clock switch failed; see the console.',
   'capturePanel.analogClockNote':
     'The ADC module\'s 100 MHz clock is switched on automatically while an analog input is enabled, and off otherwise (EMI).',
+  'capturePanel.analogNoiseFilter': 'ADC clock noise filter',
+  'capturePanel.analogNoiseFilterHelp':
+    'Removes the ADC module\'s clock-related spurs from the analog groups with a zero-phase comb of 500 kHz notches at every multiple of 50 MHz: the 50 MHz spur and the 100 MHz clock\'s harmonics (50-400 MHz every 50 MHz at 800 MS/s, folded into 0..Nyquist at lower rates). Display, measurements, cursor readings and FFT/XY use the filtered waveform; the captured data, triggers and saved files keep the raw codes.',
   'capturePanel.testMode': 'Device test mode (next capture)',
   'capturePanel.testModeHelp':
     'Replaces the captured input with generated data so the app can be exercised. Test pattern and USB max-speed run on the board; software test generates on the host and still needs the 32-channel board. The choice applies to the next capture and is not a measurement.',

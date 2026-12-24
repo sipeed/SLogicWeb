@@ -745,6 +745,9 @@ export const zhCN: Messages = {
   'capturePanel.adcClockError': 'ADC 时钟切换失败，请查看控制台。',
   'capturePanel.analogClockNote':
     '启用模拟输入时会自动打开 ADC 模块的 100 MHz 时钟，关闭后自动停止（避免 EMI）。',
+  'capturePanel.analogNoiseFilter': 'ADC 时钟噪声滤波',
+  'capturePanel.analogNoiseFilterHelp':
+    '用零相位 500 kHz 陷波梳滤除 ADC 模块的时钟干扰：覆盖 50 MHz 的所有整数倍，即 50 MHz 谱线和 100 MHz 时钟的谐波（800 MS/s 下为 50~400 MHz 每隔 50 MHz，较低采样率下折叠到 0~Nyquist）。显示、测量、光标读数和 FFT/XY 使用滤波后的波形；采集数据、触发和保存的文件仍保留原始码值。',
   'capturePanel.testMode': '设备测试模式（下次采集生效）',
   'capturePanel.testModeHelp':
     '用生成的测试数据替代采集到的输入，以便试用本应用。测试图案和 USB 极限速度由板子生成；软件测试由主机生成，但仍需连接 32 通道板。选择仅在下次采集生效，且不是实际测量。',

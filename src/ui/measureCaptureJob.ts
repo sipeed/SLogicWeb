@@ -38,10 +38,12 @@ export interface CaptureJobKeyInput {
   windowStart: number;
   windowEnd: number;
   sources: readonly CaptureJobKeySource[];
+  /** The clock-noise comb was applied to the scanned samples. */
+  filtered?: boolean;
 }
 
 export interface CaptureJobChunk {
-  codes: Uint8Array;
+  codes: ArrayLike<number>;
   unknown: Uint8Array;
 }
 
@@ -74,6 +76,7 @@ export function captureJobKey(input: CaptureJobKeyInput): string {
     level: source.level,
     hysteresis: source.hysteresis,
     window: source.window,
+    ...(input.filtered === true ? { filtered: true } : {}),
   })}`);
   return parts.sort().join(';');
 }

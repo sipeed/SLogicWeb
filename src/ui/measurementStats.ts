@@ -22,6 +22,8 @@ export interface MeasurementStatsKeyInput {
   hysteresis: number;
   artifactWindow: number;
   samplerate: number;
+  /** The ADC clock-noise comb produced the measured waveform. */
+  filtered?: boolean;
 }
 
 const RANGE_KINDS: readonly MeasurementRangeKind[] = ['viewport', 'cursors', 'capture'];
@@ -68,6 +70,7 @@ export function measurementStatsKey(input: MeasurementStatsKeyInput): string {
     numberText('hysteresis', input.hysteresis),
     numberText('artifactWindow', input.artifactWindow),
     numberText('samplerate', input.samplerate),
+    ...(input.filtered === true ? ['filtered'] : []),
   ].join('|');
 }
 

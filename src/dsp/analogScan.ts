@@ -18,6 +18,13 @@ export interface AnalogCodeScanInput {
   hysteresis: number;
   window: number;
   maxCrossings?: number;
+  /**
+   * The codes are fractional code-equivalent values from a filtered analog waveform
+   * (the ADC clock-noise comb), not raw integer converter codes. Min/max/mean/RMS
+   * then carry the sub-LSB detail, and the crossing state machine skips the raw-bus
+   * transition-glitch shape (it cannot classify a float running code).
+   */
+  fractional?: boolean;
 }
 
 export type AnalogCodeScanConfig = Omit<AnalogCodeScanInput, 'codes' | 'unknown'>;
@@ -89,6 +96,7 @@ export class AnalogCodeScanAccumulator {
   private readonly voltsPerCode: number;
   private readonly maxCrossings: number;
   private readonly clipThreshold: number;
+  private readonly fractional: boolean;
   private readonly level: number;
   private readonly qualifier: AnalogRunQualifier;
   private readonly slotHigh: Uint8Array;
@@ -136,6 +144,7 @@ export class AnalogCodeScanAccumulator {
     this.voltsPerCode = input.voltsPerCode;
     this.maxCrossings = input.maxCrossings ?? ANALOG_SCAN_MAX_CROSSINGS;
     this.clipThreshold = Math.max(1, input.window);
+    this.fractional = input.fractional === true;
     this.level = input.level;
     const slotCount = Math.max(1, input.window);
     this.slotHigh = new Uint8Array(slotCount);
@@ -146,6 +155,7 @@ export class AnalogCodeScanAccumulator {
       level: input.level,
       hysteresis: input.hysteresis,
       window: input.window,
+      fractional: this.fractional,
     });
   }
 
@@ -188,7 +198,12 @@ export class AnalogCodeScanAccumulator {
       }
 
       const code = codes[offset]!;
-      if (!Number.isInteger(code) || code < 0 || code > 255) {
+      if (this.fractional) {
+        if (!Number.isFinite(code)) {
+          this.rejected = true;
+          throw new RangeError(`codes[${i}] must be finite in fractional mode, got ${String(code)}`);
+        }
+      } else if (!Number.isInteger(code) || code < 0 || code > 255) {
         this.rejected = true;
         throw new RangeError(`codes[${i}] must be an integer in 0..255, got ${String(code)}`);
       }

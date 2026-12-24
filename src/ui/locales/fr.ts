@@ -798,6 +798,9 @@ export const fr: Messages = {
   'capturePanel.adcClockError': 'Le commutateur d’horloge ADC a échoué ; voir la console.',
   'capturePanel.analogClockNote':
     'L’horloge 100 MHz du module ADC est activée automatiquement lorsqu’une entrée analogique est active, et coupée sinon (CEM).',
+  'capturePanel.analogNoiseFilter': 'Filtre de bruit de l’horloge ADC',
+  'capturePanel.analogNoiseFilterHelp':
+    'Supprime les parasites liés à l’horloge du module ADC sur les groupes analogiques avec un peigne de notches à phase nulle de 500 kHz à chaque multiple de 50 MHz : la raie 50 MHz et les harmoniques de l’horloge 100 MHz (50 à 400 MHz par pas de 50 MHz à 800 MS/s, repliés dans 0..Nyquist aux cadences plus basses). L’affichage, les mesures, les lectures de curseur et FFT/XY utilisent la forme d’onde filtrée ; les données capturées, les déclenchements et les fichiers enregistrés gardent les codes bruts.',
   'capturePanel.testMode': 'Mode de test de l’appareil (prochaine capture)',
   'capturePanel.testModeHelp':
     'Remplace l’entrée capturée par des données générées pour essayer l’application. Le motif de test et le débit USB maximal sont produits par la carte ; le test logiciel est produit par l’hôte et nécessite quand même la carte 32 canaux. Le choix s’applique à la prochaine capture et n’est pas une mesure.',

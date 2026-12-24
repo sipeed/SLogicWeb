@@ -154,6 +154,8 @@ export interface MeasurementCacheInput {
   level: number;
   hysteresis: number;
   window: number;
+  /** The clock-noise comb was applied to the scanned samples. */
+  filtered?: boolean;
 }
 
 export interface MeasurementRunInput {
@@ -162,6 +164,8 @@ export interface MeasurementRunInput {
   window: MeasurementWindow;
   scan: Omit<AnalogCodeScanInput, 'codes' | 'unknown'>;
   maxSamples?: number;
+  /** Apply the ADC module's clock-noise comb to the analyzed samples. */
+  noiseFilter?: boolean;
 }
 
 const ROW_VALUES: Record<MeasurementParameter, (scan: AnalogCodeScan) => number> = {
@@ -345,6 +349,7 @@ export function measurementCacheKey(input: MeasurementCacheInput): string {
     input.windowStart, input.windowEnd, input.group, input.gain,
     input.rising ? 'rising' : 'falling',
     input.level, input.hysteresis, input.window,
+    ...(input.filtered === true ? ['filtered'] : []),
   ].join('|');
 }
 
@@ -453,10 +458,16 @@ export function runMeasurement(input: MeasurementRunInput): {
       start: input.window.start,
       end: input.window.end,
       maxSamples: limit,
+      ...(input.noiseFilter === true ? { noiseFilter: true } : {}),
     });
     const scan = read.analyzed === 0
       ? null
-      : scanAnalogCodes({ ...input.scan, codes: read.codes, unknown: read.unknown });
+      : scanAnalogCodes({
+        ...input.scan,
+        ...(read.filtered ? { fractional: true } : {}),
+        codes: read.codes,
+        unknown: read.unknown,
+      });
     return { read, scan };
   };
   const first = scanWindow(input.maxSamples ?? MEASURE_SCAN_SAMPLES);
